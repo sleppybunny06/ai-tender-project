@@ -111,6 +111,15 @@ describe("TenderList", () => {
     await waitFor(() => expect(last().has("status")).toBe(false));
   });
 
+  it("follows the URL when it changes from outside (e.g. the Tenders nav link)", async () => {
+    const onQueryChange = vi.fn();
+    const { rerender } = renderWithSWR(<TenderList initialQuery="status=shortlisted" onQueryChange={onQueryChange} />);
+    await screen.findByText("Laptop supply");
+    expect(last().get("status")).toBe("shortlisted");
+    rerender(<TenderList initialQuery="" onQueryChange={onQueryChange} />);
+    await waitFor(() => expect(last().has("status")).toBe(false));
+  });
+
   it("starts from the URL query", async () => {
     setup("q=erp&status=shortlisted&page=2");
     await screen.findByText("Laptop supply");

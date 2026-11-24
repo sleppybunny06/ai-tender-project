@@ -6,12 +6,16 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const blocked = csrfCheck(req);
   if (blocked) return blocked;
+  // Every login reaches the backend from the Worker's IP; pass the visitor's IP so the backend's
+  // per-IP rate limit applies per person, not to the whole team at once.
+  const clientIp = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   let res: Response;
   try {
     res = await fetch(backendUrl("auth/login"), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(clientIp ? { "x-forwarded-for": clientIp } : {}) },
       body: await req.text(),
+      redirect: "manual",
       signal: AbortSignal.timeout(60_000),
     });
   } catch {

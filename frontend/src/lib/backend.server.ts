@@ -14,6 +14,9 @@ const ACCESS_MAX_AGE = 900; // backend access token lifetime
 const REFRESH_MAX_AGE = 604800; // 7 days
 const TIMEOUT_MS = 60_000; // free hosts take tens of seconds to wake
 const BLOCKED_PREFIXES = new Set(["ingest", "jobs", "diag"]); // shared-token endpoints, never browser-facing
+// Token endpoints are only used server-side by login/refresh here; via the proxy they'd hand tokens to browser JS.
+const BLOCKED_PATHS = new Set(["auth/login", "auth/refresh"]);
+const REFRESH_REFUSED = new Set([400, 401, 403, 422]);
 const FORWARDED_HEADERS = ["content-type", "accept"];
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -59,14 +62,24 @@ async function backendFetch(url: string, init: RequestInit): Promise<Response> {
   return fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
-/** Exchange a refresh token for a new pair; null when the backend refuses it. Network errors propagate. */
+class BackendUnavailable extends Error {}
+
+/** Exchange a refresh token for a new pair; null only when the backend refuses the token. A server
+ *  error (waking up, deploying, database hiccup) throws, so a valid session isn't thrown away. */
 async function refreshTokens(refreshToken: string): Promise<Tokens | null> {
   const res = await backendFetch(backendUrl("auth/refresh"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
   });
-  return res.ok ? ((await res.json()) as Tokens) : null;
+  if (res.ok) return (await res.json()) as Tokens;
+  if (REFRESH_REFUSED.has(res.status)) return null;
+  throw new BackendUnavailable(`refresh failed with ${res.status}`);
+}
+
+/** A 5xx that isn't the backend's own JSON error is the host's error page (asleep, deploying, crashed). */
+function isHostError(res: Response): boolean {
+  return res.status >= 502 && res.status <= 504 && !(res.headers.get("content-type") ?? "").includes("application/json");
 }
 
 async function relay(res: Response): Promise<NextResponse> {
@@ -82,7 +95,15 @@ async function relay(res: Response): Promise<NextResponse> {
 export async function forward(req: NextRequest, path: string[]): Promise<NextResponse> {
   const blocked = csrfCheck(req);
   if (blocked) return blocked;
-  if (path.length === 0 || BLOCKED_PREFIXES.has(path[0])) return detail(404, "not found");
+  // Segments arrive URL-decoded, so "ingest%2Ftenders" is one segment "ingest/tenders": refuse any slash.
+  if (
+    path.length === 0 ||
+    path.some((p) => /[\\/]/.test(p) || p === "" || p === "." || p === "..") ||
+    BLOCKED_PREFIXES.has(path[0]) ||
+    BLOCKED_PATHS.has(path.join("/"))
+  ) {
+    return detail(404, "not found");
+  }
 
   let access = req.cookies.get(ACCESS_COOKIE)?.value;
   const refresh = req.cookies.get(REFRESH_COOKIE)?.value;
@@ -113,6 +134,7 @@ export async function forward(req: NextRequest, path: string[]): Promise<NextRes
       res = await send(access);
     }
     if (res === null) return detail(401, "not logged in");
+    if (isHostError(res)) return detail(502, UNREACHABLE);
     const out = await relay(res);
     if (renewed) setSessionCookies(out, renewed);
     return out;

@@ -101,6 +101,15 @@ describe("login", () => {
     expect(await res.json()).toEqual({ detail: UNREACHABLE });
   });
 
+  it("login forwards the visitor's IP so the backend rate-limits per person, not per Worker", async () => {
+    replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
+    await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "cf-connecting-ip": "203.0.113.7" }, body: "{}" }));
+    expect(new Headers(calls[0].init.headers).get("x-forwarded-for")).toBe("203.0.113.7");
+    replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
+    await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "x-forwarded-for": "198.51.100.9, 10.0.0.1" }, body: "{}" }));
+    expect(new Headers(calls[1].init.headers).get("x-forwarded-for")).toBe("198.51.100.9");
+  });
+
   it("login_requires_csrf_header", async () => {
     const res = await login(req("/api/auth/login", { method: "POST", body: "{}" }));
     expect(res.status).toBe(403);
@@ -194,6 +203,37 @@ describe("proxy", () => {
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ detail: "session expired" });
     expect(setCookies(res).find((c) => c.startsWith("ta_access="))).toMatch(/Max-Age=0/);
+  });
+
+  it("refresh failing with a server error keeps the session and says unreachable", async () => {
+    replies.push(json(401, { detail: "invalid token" }));
+    replies.push(new Response("boom", { status: 500 }));
+    const res = await GET(req("/api/backend/auth/me", { cookies: session }), ctx("auth", "me"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ detail: UNREACHABLE });
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it("host error page (5xx, not JSON) becomes the friendly unreachable message", async () => {
+    replies.push(new Response("<html>Service Unavailable</html>", { status: 503, headers: { "content-type": "text/html" } }));
+    const res = await GET(req("/api/backend/tenders", { cookies: session }), ctx("tenders"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ detail: UNREACHABLE });
+  });
+
+  it("backend JSON 5xx errors keep their detail", async () => {
+    replies.push(json(500, { detail: "no company configured" }));
+    const res = await GET(req("/api/backend/x", { cookies: session }), ctx("x"));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ detail: "no company configured" });
+  });
+
+  it("blocks encoded-slash tricks and the token endpoints", async () => {
+    for (const path of [["ingest/tenders"], ["auth", "login"], ["auth", "refresh"], ["x\\y"]]) {
+      const res = await POST(req("/api/backend/x", { method: "POST", headers: CSRF, body: "{}", cookies: session }), ctx(...path));
+      expect(res.status).toBe(404);
+    }
+    expect(calls).toEqual([]);
   });
 
   it("proxy_backend_down_returns_502_with_message", async () => {

@@ -81,4 +81,11 @@ describe("safeNext", () => {
     expect(safeNext(undefined)).toBe("/tenders");
     expect(safeNext("/login")).toBe("/tenders");
   });
+
+  it("rejects backslash and control-character tricks browsers turn into another host", () => {
+    expect(safeNext("/\\evil.com")).toBe("/tenders");
+    expect(safeNext("/\t/evil.com")).toBe("/tenders");
+    expect(safeNext("/\\/evil.com")).toBe("/tenders");
+    expect(safeNext("/tenders/abc?status=new")).toBe("/tenders/abc?status=new");
+  });
 });

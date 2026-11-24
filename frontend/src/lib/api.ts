@@ -35,10 +35,20 @@ function readableDetail(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
-/** Only same-site paths are allowed as a post-login destination (no open redirects). */
+/** Only same-site paths are allowed as a post-login destination (no open redirects). Parsing with
+ *  URL catches what string checks miss: browsers treat "\" as "/" and drop tabs and newlines. */
 export function safeNext(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/login")) return "/tenders";
-  return next;
+  const fallback = "/tenders";
+  if (typeof next !== "string" || !next.startsWith("/")) return fallback;
+  const origin = typeof window === "undefined" ? "http://app.invalid" : window.location.origin;
+  let url: URL;
+  try {
+    url = new URL(next, origin);
+  } catch {
+    return fallback;
+  }
+  if (url.origin !== origin || url.pathname.startsWith("/login") || /[\\\t\r\n]/.test(next)) return fallback;
+  return url.pathname + url.search;
 }
 
 async function handle<T>(res: Response): Promise<T> {
