@@ -1,0 +1,1099 @@
+{
+ "status": 1,
+ "code": 200,
+ "message": "Bid result",
+ "response": {
+  "response": {
+   "numFound": 42194,
+   "start": 0,
+   "numFoundExact": true,
+   "docs": [
+    {
+     "id": "10209429",
+     "b_id": [
+      10209429
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776140"
+     ],
+     "b_category_name": [
+      "M5 CHIP BASED LAPTOP,A19 PRO CHIP SMARTPHONE"
+     ],
+     "b_total_quantity": [
+      2
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      2
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "bd_category_name": [
+      "M5 CHIP BASED LAPTOP,A19 PRO CHIP SMARTPHONE"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/7979668"
+     ],
+     "b_id_parent": [
+      9827827
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "Admoffr.789@gov.in"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Defence"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Military Affairs"
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209489",
+     "b_id": [
+      10209489
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776144"
+     ],
+     "b_category_name": [
+      "Forensic Tool Kit (FTK) for 03 Year Subdcription"
+     ],
+     "b_total_quantity": [
+      1
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      1
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "bd_category_name": [
+      "Forensic Tool Kit (FTK) for 03 Year Subdcription"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8219433"
+     ],
+     "b_id_parent": [
+      10102916
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "sfsl.cyber"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_deptName": [
+      "Home Department Chhattisgarh"
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209507",
+     "b_id": [
+      10209507
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776145"
+     ],
+     "b_category_name": [
+      "SWITCHBOARD 3.3KV, 2500A, STC40KA WITH VCB"
+     ],
+     "b_total_quantity": [
+      1
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      1
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "bd_category_name": [
+      "SWITCHBOARD 3.3KV, 2500A, STC40KA WITH VCB"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/7511167"
+     ],
+     "b_id_parent": [
+      9297368
+     ],
+     "is_high_value": [
+      true
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "buyer81thal"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Chemicals and Fertilizers"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Fertilizers"
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209481",
+     "b_id": [
+      10209481
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776143"
+     ],
+     "b_category_name": [
+      "Title1,Title2,Title3,Title4,Title5,Title6,Title7,Title8"
+     ],
+     "b_total_quantity": [
+      65
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      8
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "bd_category_name": [
+      "Title1,Title2,Title3,Title4,Title5,Title6,Title7,Title8"
+     ],
+     "b_is_custom_item": [
+      0
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8192537"
+     ],
+     "b_id_parent": [
+      10071706
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_boq_boql_boql_boq"
+     ],
+     "b.b_created_by": [
+      "COYCDRMHMTR"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Defence"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Military Affairs"
+     ],
+     "bd_details_is_boq": [
+      true
+     ],
+     "bd_details_new_boq": [
+      true
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209477",
+     "b_id": [
+      10209477
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776141"
+     ],
+     "b_category_name": [
+      "N2020-TV00010 ANCHOR CAPSTAN FOR NOPV SHIPS,OBS,B AND D SPARES,TYPE TESTING,TRAINING CHARGES NOT RE"
+     ],
+     "b_total_quantity": [
+      6
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      5
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-27T16:00:00Z"
+     ],
+     "bd_category_name": [
+      "N2020-TV00010 ANCHOR CAPSTAN FOR NOPV SHIPS,OBS,B AND D SPARES,TYPE TESTING,TRAINING CHARGES NOT REQUIRED"
+     ],
+     "b_is_custom_item": [
+      0
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/7489801"
+     ],
+     "b_id_parent": [
+      9273633
+     ],
+     "is_high_value": [
+      true
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_boq_boql_boql_boq"
+     ],
+     "b.b_created_by": [
+      "CPROV_N1VPA"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Defence"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Military Affairs"
+     ],
+     "bd_details_is_boq": [
+      true
+     ],
+     "bd_details_new_boq": [
+      true
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209480",
+     "b_id": [
+      10209480
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776142"
+     ],
+     "b_category_name": [
+      "2155090,2155110,2155104,2155098,2155096,2155100,2155102"
+     ],
+     "b_total_quantity": [
+      5100
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      7
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      1
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T18:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "b_is_custom_item": [
+      0
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8050366"
+     ],
+     "b_id_parent": [
+      9908728
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_boq_boql_boql_boq"
+     ],
+     "b.b_created_by": [
+      "group39buyer1"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Steel"
+     ],
+     "ba_official_details_deptName": [
+      "Rashtriya Ispat Nigam Limited"
+     ],
+     "bid_schedule": [
+      {
+       "bs_id": "6720290",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720291",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720292",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 3",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720293",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 4",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720294",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 5",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720295",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 6",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720296",
+       "bs_bid_id": "10209480",
+       "bs_title": "Schedule 7",
+       "bs_status": "0"
+      }
+     ],
+     "parent_bid_schedule": [
+      {
+       "bs_id": "6394117",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394118",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394119",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 3",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394120",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 4",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394121",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 5",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394122",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 6",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6394123",
+       "bs_bid_id": "9908728",
+       "bs_title": "Schedule 7",
+       "bs_status": "0"
+      }
+     ]
+    },
+    {
+     "id": "10209285",
+     "b_id": [
+      10209285
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776128"
+     ],
+     "b_category_name": [
+      "COTTON HOSIERY RAGS, WHITE BLEACHED FREE FROM STARCH, BEST QUALITY, WITHOUT MIXTURE OF NYLON RAGS"
+     ],
+     "b_total_quantity": [
+      60000
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      1
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      2
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T17:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T17:00:00Z"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8040429"
+     ],
+     "b_id_parent": [
+      9897459
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "apo2hrpu"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "PMO"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Atomic Energy"
+     ],
+     "bid_schedule": [
+      {
+       "bs_id": "6720123",
+       "bs_bid_id": "10209285",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720125",
+       "bs_bid_id": "10209285",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      }
+     ],
+     "parent_bid_schedule": [
+      {
+       "bs_id": "6384283",
+       "bs_bid_id": "9897459",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6384284",
+       "bs_bid_id": "9897459",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      }
+     ]
+    },
+    {
+     "id": "10209378",
+     "b_id": [
+      10209378
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776134"
+     ],
+     "b_category_name": [
+      "Drinking Water Coolers (V4) ISI Marked To IS 1475"
+     ],
+     "b_total_quantity": [
+      1
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      1
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T17:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T17:00:00Z"
+     ],
+     "bd_category_name": [
+      "Drinking Water Coolers (V4) ISI Marked To IS 1475"
+     ],
+     "b_is_custom_item": [
+      0
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8252093"
+     ],
+     "b_id_parent": [
+      10140325
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_dist_heat_cool_dr07113352"
+     ],
+     "b.b_created_by": [
+      "AAE-CHUDA"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_deptName": [
+      "Panchayats and Rural Housing Department Gujarat"
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    },
+    {
+     "id": "10209351",
+     "b_id": [
+      10209351
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776132"
+     ],
+     "b_category_name": [
+      "FRONT STOP BKT 130030780654 (CASTING) - 150143015002,REAR STOP BKT 130030780664 (CASTING) - 1501430"
+     ],
+     "b_total_quantity": [
+      1564
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      2
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      1
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T17:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T18:00:00Z"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8231606"
+     ],
+     "b_id_parent": [
+      10117226
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "pmr@beml"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Defence"
+     ],
+     "ba_official_details_deptName": [
+      "Department of Defence Production"
+     ],
+     "bid_schedule": [
+      {
+       "bs_id": "6720201",
+       "bs_bid_id": "10209351",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6720206",
+       "bs_bid_id": "10209351",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      }
+     ],
+     "parent_bid_schedule": [
+      {
+       "bs_id": "6616220",
+       "bs_bid_id": "10117226",
+       "bs_title": "Schedule 1",
+       "bs_status": "0"
+      },
+      {
+       "bs_id": "6616221",
+       "bs_bid_id": "10117226",
+       "bs_title": "Schedule 2",
+       "bs_status": "0"
+      }
+     ]
+    },
+    {
+     "id": "10209337",
+     "b_id": [
+      10209337
+     ],
+     "b_bid_number": [
+      "GEM/2026/R/776131"
+     ],
+     "b_category_name": [
+      "CONTROLLER, RADIO REMOTE, OPER FREQ UHF,Supervision of Installation, Testing Commissioning of radio"
+     ],
+     "b_total_quantity": [
+      6
+     ],
+     "b_status": [
+      1
+     ],
+     "b_bid_type": [
+      2
+     ],
+     "b_is_bunch": [
+      2
+     ],
+     "b_type": [
+      0
+     ],
+     "b_bid_to_ra": [
+      1
+     ],
+     "b_buyer_status": [
+      0
+     ],
+     "b_eval_type": [
+      0
+     ],
+     "final_start_date_sort": [
+      "2026-11-25T17:00:00Z"
+     ],
+     "final_end_date_sort": [
+      "2026-11-26T17:00:00Z"
+     ],
+     "bd_category_name": [
+      "CONTROLLER, RADIO REMOTE, OPER FREQ UHF,Supervision of Installation, Testing Commissioning of radio remote controller"
+     ],
+     "b_is_custom_item": [
+      1
+     ],
+     "b_bid_number_parent": [
+      "GEM/2026/B/8154913"
+     ],
+     "b_id_parent": [
+      10028546
+     ],
+     "is_high_value": [
+      false
+     ],
+     "b_ra_to_bid": [
+      1
+     ],
+     "ra_b_status": [
+      1
+     ],
+     "b_is_inactive": [
+      0
+     ],
+     "ra_b_buyer_status": [
+      2
+     ],
+     "b_cat_id": [
+      "home_univ_univ_univ_univ"
+     ],
+     "b.b_created_by": [
+      "BUYCON244@KDL"
+     ],
+     "ba_is_single_packet": [
+      0
+     ],
+     "ba_is_global_tendering": [
+      0
+     ],
+     "ba_is_limited_tendering": [
+      0
+     ],
+     "is_rc_bid": [
+      0
+     ],
+     "ba_official_details_minName": [
+      "Ministry of Steel"
+     ],
+     "ba_official_details_deptName": [
+      "NMDC Limited"
+     ],
+     "bid_schedule": [],
+     "parent_bid_schedule": []
+    }
+   ]
+  }
+ }
+}
