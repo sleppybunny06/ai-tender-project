@@ -2,3 +2,81 @@
 
 export type Portal = "gem" | "cppp" | "jharkhand" | "manual";
 export type TenderStatus = "new" | "shortlisted" | "documents_received" | "analysed" | "dropped";
+
+export interface Tender {
+  id: string;
+  portal: Portal;
+  portal_ref: string;
+  title: string;
+  reference_no: string | null;
+  authority: string | null;
+  organisation_chain: string | null;
+  ministry: string | null;
+  department: string | null;
+  location: string | null;
+  pincode: string | null;
+  category: string | null;
+  contract_type: string | null;
+  covers: number | null;
+  value_inr: string | null;
+  emd_inr: string | null;
+  emd_exempt: boolean | null;
+  tender_fee_inr: string | null;
+  published_at: string | null;
+  closing_at: string | null;
+  opening_at: string | null;
+  bid_validity_days: number | null;
+  work_period_days: number | null;
+  portal_url: string | null;
+  expected_documents: string[];
+  raw: Record<string, unknown>;
+  status: TenderStatus;
+  documents_changed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TenderPage {
+  items: Tender[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export type WatchKind = "keyword" | "gem_category" | "nic_org";
+
+export interface WatchItem {
+  id: string;
+  kind: WatchKind;
+  portal: string | null;
+  value: string;
+  created_at: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: "admin" | "member";
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CrawlRun {
+  id: string;
+  source: string;
+  mode: string;
+  status: "running" | "succeeded" | "failed" | "skipped";
+  started_at: string;
+  finished_at: string | null;
+  found: number;
+  created: number;
+  updated: number;
+  error: string | null;
+  warnings: string[];
+}
+
+export interface Enqueued {
+  job_ids: string[];
+  skipped: string[];
+}
