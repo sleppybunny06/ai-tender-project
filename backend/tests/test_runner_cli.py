@@ -108,7 +108,7 @@ async def test_ingest_watchlist_endpoint(client, member_user, auth_headers):
     await client.post("/watchlist", headers=auth_headers(member_user), json={"kind": "keyword", "value": "laptop"})
     assert (await client.get("/ingest/watchlist")).status_code == 401
     resp = await client.get("/ingest/watchlist", headers={"X-Runner-Token": "test-runner-token"})
-    assert resp.json() == {"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {}}
+    assert resp.json() == {"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {}, "recheck": {}}
 
 
 async def test_ingest_error_records_failed_run(client, session):

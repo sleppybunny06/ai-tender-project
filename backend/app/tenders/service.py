@@ -32,7 +32,7 @@ def _merge(tender: Tender, record: TenderIn) -> None:
         new_names = [d for d in record.expected_documents if d not in known]
         if new_names:
             tender.expected_documents = known + new_names
-            if known and tender.status in _WATCHED_STATUSES:
+            if tender.status in _WATCHED_STATUSES:
                 tender.documents_changed = True
 
 

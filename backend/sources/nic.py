@@ -15,6 +15,7 @@ import httpx
 from bs4 import BeautifulSoup, Tag
 
 from sources.base import CaptchaError, FetchResult, SourceError, TenderRecord, WatchSpec
+from sources.http import send_with_retry
 from sources.parsing import parse_inr, parse_nic_datetime
 
 NIC_PORTALS = {
@@ -214,22 +215,27 @@ class NicFetcher:
         if self._requests and self.delay:
             await asyncio.sleep(self.delay)
         self._requests += 1
-        try:
-            resp = await self.client.get(urljoin(self.base, url))
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceError(f"{self.portal}: request failed: {exc}") from exc
+        target = urljoin(self.base, url)
+        resp = await send_with_retry(lambda: self.client.get(target), f"{self.portal}: request", backoff=self.delay * 2)
         return resp.text
 
     def _captcha(self, what: str) -> CaptchaError:
         return CaptchaError(f"{self.portal}: the portal showed a captcha instead of {what}")
 
-    async def _detail(self, href: str) -> dict | None:
-        html = await self._get(href)
+    async def _detail(self, href: str, label: str, warnings: list[str]) -> dict | None:
+        """One tender's detail page. A failure here skips that tender with a warning; a captcha stops the run."""
+        try:
+            html = await self._get(href)
+        except CaptchaError:
+            raise
+        except SourceError as exc:
+            warnings.append(f"{self.portal}: could not read tender {label}: {exc}")
+            return None
         detail = parse_detail(html)
         if not detail["tender_id"]:
             if _has_captcha(html):
                 raise self._captcha("a tender detail page")
+            warnings.append(f"{self.portal}: detail page for {label} had no tender ID")
             return None
         return detail
 
@@ -252,11 +258,12 @@ class NicFetcher:
     async def fetch(self, watch: WatchSpec, known: dict[str, datetime | None]) -> FetchResult:
         result = FetchResult()
         found: dict[str, TenderRecord] = {}
+        recheck = set(watch.recheck.get(self.portal, []))
 
         # 1. Home page latest tenders. Their tender IDs are only on the detail page, so each is opened.
         home_html = await self._get(self.base)
         for row in parse_home_latest(home_html)[:MAX_HOME_ROWS]:
-            detail = await self._detail(row.detail_href)
+            detail = await self._detail(row.detail_href, row.reference_no or row.title[:60], result.warnings)
             if detail:
                 found.setdefault(detail["tender_id"], self._record(detail, row))
 
@@ -264,8 +271,10 @@ class NicFetcher:
         wanted = watch.nic_orgs.get(self.portal, [])
         org_html = await self._get(self.org_page_url)
         orgs = parse_org_list(org_html)
-        if not orgs and _has_captcha(org_html):
-            raise self._captcha("the organisation list")
+        if not orgs:
+            if _has_captcha(org_html):
+                raise self._captcha("the organisation list")
+            raise SourceError(f"{self.portal}: the organisation list could not be read (no organisations found)")
         by_name = {o.name.strip().lower(): o for o in orgs}
         for name in wanted:
             org = by_name.get(name.strip().lower())
@@ -276,12 +285,17 @@ class NicFetcher:
             rows = parse_org_tenders(list_html)
             if not rows and org.count and _has_captcha(list_html):
                 raise self._captcha(f"the tender list for {org.name}")
+            if len(rows) < org.count:
+                result.warnings.append(
+                    f"{self.portal}: {org.name} lists {org.count} tenders but only {len(rows)} could be read"
+                )
             for row in rows:
                 if not row.tender_id or not row.detail_href or row.tender_id in found:
                     continue
-                if row.tender_id in known and known[row.tender_id] == row.closing_at:
+                unchanged = row.tender_id in known and known[row.tender_id] == row.closing_at
+                if unchanged and row.tender_id not in recheck:
                     continue
-                detail = await self._detail(row.detail_href)
+                detail = await self._detail(row.detail_href, row.tender_id, result.warnings)
                 if detail:
                     found.setdefault(detail["tender_id"], self._record(detail, row))
 

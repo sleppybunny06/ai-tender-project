@@ -40,6 +40,9 @@ class WatchSpec:
     keywords: list[str] = field(default_factory=list)
     gem_categories: list[str] = field(default_factory=list)
     nic_orgs: dict[str, list[str]] = field(default_factory=dict)
+    # portal -> refs of open tenders the team is working on; fetchers re-read these every run
+    # so corrigenda and date extensions are seen even when nothing else changed.
+    recheck: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass

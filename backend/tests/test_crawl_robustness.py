@@ -1,0 +1,212 @@
+"""Review fixes: a broken fetcher is visible, one bad tender doesn't sink a run, watched tenders are rechecked."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+import respx
+
+from app.models import Tender
+from app.tenders.service import upsert_tenders
+from app.watchlist.routes import load_watchlist
+from sources.base import CaptchaError, SourceError, WatchSpec
+from sources.gem import GEM_DATA, GEM_PAGE, GemFetcher
+from sources.nic import NicFetcher, parse_org_tenders
+from tests.test_gem import PAGE_HTML, _doc, _page_of, _resp
+from tests.test_nic import EMPTY_HOME, _portal, fx
+from tests.test_tenders import _get, rec
+
+IST = ZoneInfo("Asia/Kolkata")
+BCD = WatchSpec(nic_orgs={"jharkhand": ["BCD EinC"]})
+ROWS = parse_org_tenders(fx("nic_org_tenders.html"))
+
+
+async def _nic(pages_or_handler, watch, known=None):
+    handler = pages_or_handler if callable(pages_or_handler) else _portal(pages_or_handler)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host="jharkhandtenders.gov.in").mock(side_effect=handler)
+        async with httpx.AsyncClient() as client:
+            result = await NicFetcher("jharkhand", client, delay=0).fetch(watch, known or {})
+    return result, route
+
+
+def _org_pages(org_tenders=None, detail=None, org_list=None):
+    return {
+        "Home": EMPTY_HOME,
+        "FrontEndTendersByOrganisation": org_list or fx("nic_org_list.html"),
+        "direct:FrontEndTendersByOrganisation": org_tenders if org_tenders is not None else fx("nic_org_tenders.html"),
+        "direct:FrontEndViewTender": detail or fx("nic_detail.html"),
+    }
+
+
+# --- NIC: visibility ---------------------------------------------------------------------------
+
+
+async def test_org_list_error_page_raises_source_error():
+    pages = {"Home": EMPTY_HOME, "FrontEndTendersByOrganisation": "<html><h1>Site under maintenance</h1></html>"}
+    with pytest.raises(SourceError, match="organisation list") as exc:
+        await _nic(pages, BCD)
+    assert not isinstance(exc.value, CaptchaError)
+
+
+async def test_org_row_count_mismatch_warns():
+    original = fx("nic_org_list.html")
+    org_list = re.sub(r"(BCD EinC.*?<td[^>]*>\s*(?:<a[^>]*>)?\s*)17\b", r"\g<1>20", original, count=1, flags=re.S)
+    assert org_list != original
+    known = {r.tender_id: r.closing_at for r in ROWS}
+    result, _ = await _nic(_org_pages(org_list=org_list), BCD, known)
+    assert result.warnings == ["jharkhand: BCD EinC lists 20 tenders but only 17 could be read"]
+
+
+async def test_org_with_tenders_but_unreadable_list_warns():
+    result, _ = await _nic(_org_pages(org_tenders="<html>error</html>"), BCD)
+    assert result.warnings == ["jharkhand: BCD EinC lists 17 tenders but only 0 could be read"]
+
+
+async def test_detail_without_tender_id_warns():
+    known = {r.tender_id: r.closing_at for r in ROWS[1:]}
+    result, _ = await _nic(_org_pages(detail="<html>Your session has timed out</html>"), BCD, known)
+    assert result.records == []
+    assert any("no tender ID" in w for w in result.warnings)
+
+
+# --- NIC: robustness ---------------------------------------------------------------------------
+
+
+async def test_detail_failure_is_warning_and_other_tenders_kept():
+    base = _portal(_org_pages())
+    calls = {"n": 0}
+
+    def handler(request):
+        if request.url.params.get("page") == "FrontEndViewTender":
+            calls["n"] += 1
+            if calls["n"] <= 3:  # the first detail fails on every attempt (1 + 2 retries)
+                return httpx.Response(503)
+        return base(request)
+
+    known = {r.tender_id: r.closing_at for r in ROWS[2:]}  # two details to open
+    result, _ = await _nic(handler, BCD, known)
+    assert len(result.records) == 1
+    assert any("could not read tender" in w for w in result.warnings)
+
+
+async def test_nic_transient_error_is_retried():
+    base = _portal(_org_pages())
+    state = {"home": 0}
+
+    def handler(request):
+        if "page" not in request.url.params:
+            state["home"] += 1
+            if state["home"] == 1:
+                return httpx.Response(502)
+        return base(request)
+
+    result, _ = await _nic(handler, WatchSpec(nic_orgs={"jharkhand": []}))
+    assert state["home"] == 2
+    assert result.records == []
+
+
+async def test_nic_persistent_list_failure_is_fatal():
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host="jharkhandtenders.gov.in").respond(503)
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(SourceError):
+                await NicFetcher("jharkhand", client, delay=0).fetch(BCD, {})
+    assert route.call_count == 3
+
+
+# --- NIC: corrigenda on watched tenders --------------------------------------------------------
+
+
+async def test_recheck_ref_reopens_detail_even_if_closing_unchanged():
+    known = {r.tender_id: r.closing_at for r in ROWS}  # nothing new, nothing changed
+    watch = WatchSpec(nic_orgs={"jharkhand": ["BCD EinC"]}, recheck={"jharkhand": [ROWS[0].tender_id]})
+    result, route = await _nic(_org_pages(), watch, known)
+    details = [c for c in route.calls if c.request.url.params.get("page") == "FrontEndViewTender"]
+    assert len(details) == 1
+    assert result.records[0].expected_documents == ["Tendernotice_1.pdf", "F-2-51.pdf", "BOQ_164278.xls", "Corrigendum.pdf"]
+
+
+# --- GeM ---------------------------------------------------------------------------------------
+
+
+async def test_gem_recheck_bid_number_is_searched_directly():
+    seen = []
+
+    def data(request):
+        kw, page = _page_of(request)
+        seen.append((kw, page))
+        if kw == "GEM/2026/B/99":
+            doc = _doc(99)
+            doc["final_end_date_sort"] = ["2026-12-15T18:00:00Z"]  # extended
+            return httpx.Response(200, json=_resp([doc, _doc(98)]))
+        return httpx.Response(200, json=_resp([_doc(1)]))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(
+                WatchSpec(keywords=["laptop"], recheck={"gem": ["GEM/2026/B/99"]}), {"GEM/2026/B/1": None}
+            )
+    assert ("GEM/2026/B/99", 1) in seen
+    refs = {r.portal_ref: r for r in result.records}
+    assert refs["GEM/2026/B/99"].closing_at == datetime(2026, 12, 15, 18, 0, tzinfo=IST)
+    assert "GEM/2026/B/98" not in refs  # only the exact bid number is taken from a recheck search
+
+
+async def test_gem_recheck_without_keywords_still_runs():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).respond(200, json=_resp([_doc(5)]))
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(recheck={"gem": ["GEM/2026/B/5"]}), {})
+    assert [r.portal_ref for r in result.records] == ["GEM/2026/B/5"]
+    assert result.warnings == ["no GeM keywords in watch list"]
+
+
+async def test_gem_transient_error_is_retried():
+    state = {"n": 0}
+
+    def data(request):
+        state["n"] += 1
+        return httpx.Response(503) if state["n"] == 1 else httpx.Response(200, json=_resp([]))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["x"]), {})
+    assert state["n"] == 2 and result.records == []
+
+
+# --- which tenders get rechecked ---------------------------------------------------------------
+
+
+async def test_load_watchlist_recheck_lists_open_tenders_in_progress(session, company):
+    future, past = datetime.now(UTC) + timedelta(days=3), datetime.now(UTC) - timedelta(days=1)
+    for ref, portal, status, closing in [
+        ("S-open", "jharkhand", "shortlisted", future),
+        ("S-closed", "jharkhand", "shortlisted", past),
+        ("A-open", "gem", "analysed", None),
+        ("N-open", "jharkhand", "new", future),
+        ("D-open", "cppp", "dropped", future),
+    ]:
+        session.add(
+            Tender(company_id=company.id, portal=portal, portal_ref=ref, title=ref, status=status, closing_at=closing, expected_documents=[], raw={})
+        )
+    await session.flush()
+    spec = await load_watchlist(session, company.id)
+    assert spec.recheck == {"jharkhand": ["S-open"], "gem": ["A-open"]}
+
+
+async def test_first_documents_on_shortlisted_tender_flag_change(session, company):
+    await upsert_tenders(session, company.id, [rec("F1")])
+    (t,) = await _get(session, company, "F1")
+    t.status = "shortlisted"
+    await session.flush()
+    await upsert_tenders(session, company.id, [rec("F1", expected_documents=["NIT.pdf"])])
+    await session.refresh(t)
+    assert t.documents_changed is True

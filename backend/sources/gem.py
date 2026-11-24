@@ -8,6 +8,7 @@ from datetime import datetime
 import httpx
 
 from sources.base import CaptchaError, FetchResult, SourceError, TenderRecord, WatchSpec
+from sources.http import send_with_retry
 from sources.parsing import parse_gem_datetime
 
 GEM_BASE = "https://bidplus.gem.gov.in"
@@ -87,11 +88,7 @@ class GemFetcher:
 
     async def _csrf_token(self) -> str:
         await self._pause()
-        try:
-            resp = await self.client.get(GEM_PAGE)
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceError(f"GeM bid list page failed: {exc}") from exc
+        resp = await send_with_retry(lambda: self.client.get(GEM_PAGE), "GeM bid list page", backoff=self.delay * 2)
         match = CSRF_RE.search(resp.text)
         if not match:
             raise SourceError("GeM CSRF token not found on the bid list page")
@@ -99,15 +96,15 @@ class GemFetcher:
 
     async def _page(self, token: str, keyword: str, page: int) -> list[TenderRecord]:
         await self._pause()
-        try:
-            resp = await self.client.post(
+        resp = await send_with_retry(
+            lambda: self.client.post(
                 GEM_DATA,
                 data={"payload": _payload(keyword, page), "csrf_bd_gem_nk": token},
                 headers={"Referer": GEM_PAGE, "X-Requested-With": "XMLHttpRequest"},
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceError(f"GeM bid data request failed: {exc}") from exc
+            ),
+            "GeM bid data request",
+            backoff=self.delay * 2,
+        )
         try:
             data = resp.json()
         except ValueError:
@@ -119,8 +116,12 @@ class GemFetcher:
         return parse_gem_response(data)
 
     async def fetch(self, watch: WatchSpec, known: dict[str, datetime | None]) -> FetchResult:
+        result = FetchResult()
+        recheck = list(dict.fromkeys(watch.recheck.get("gem", [])))
         if not watch.keywords:
-            return FetchResult(warnings=["no GeM keywords in watch list"])
+            result.warnings.append("no GeM keywords in watch list")
+            if not recheck:
+                return result
         categories = [c.lower() for c in watch.gem_categories]
         token = await self._csrf_token()
         found: dict[str, TenderRecord] = {}
@@ -135,4 +136,13 @@ class GemFetcher:
                     found.setdefault(record.portal_ref, record)
                 if all(r.portal_ref in known for r in records):
                     break
-        return FetchResult(records=list(found.values()))
+        # Bids the team is working on: search each by its number so date extensions are seen
+        # even when the bid sits far down the newest-first list.
+        for ref in recheck:
+            if ref in found:
+                continue
+            match = next((r for r in await self._page(token, ref, 1) if r.portal_ref == ref), None)
+            if match is not None:
+                found[ref] = match
+        result.records = list(found.values())
+        return result

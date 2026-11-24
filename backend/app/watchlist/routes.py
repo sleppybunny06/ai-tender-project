@@ -1,21 +1,22 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep
-from app.models import WatchItem
+from app.models import Tender, WatchItem
 from sources.base import WatchSpec
 
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
 NIC_PORTALS = ("cppp", "jharkhand")
+RECHECK_STATUSES = ("shortlisted", "documents_received", "analysed")
 
 
 class WatchItemIn(BaseModel):
@@ -60,6 +61,19 @@ async def load_watchlist(session: AsyncSession, company_id: uuid.UUID) -> WatchS
             spec.gem_categories.append(item.value)
         elif item.kind == "nic_org" and item.portal:
             spec.nic_orgs.setdefault(item.portal, []).append(item.value)
+    # Open tenders the team is working on are re-read every crawl (corrigenda, date extensions).
+    in_progress = await session.execute(
+        select(Tender.portal, Tender.portal_ref)
+        .where(
+            Tender.company_id == company_id,
+            Tender.status.in_(RECHECK_STATUSES),
+            Tender.portal != "manual",
+            or_(Tender.closing_at.is_(None), Tender.closing_at > datetime.now(UTC)),
+        )
+        .order_by(Tender.portal, Tender.portal_ref)
+    )
+    for portal, ref in in_progress.all():
+        spec.recheck.setdefault(portal, []).append(ref)
     return spec
 
 
