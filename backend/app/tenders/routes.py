@@ -19,6 +19,7 @@ from app.tenders.schemas import (
     TenderOut,
     TenderPage,
     UpsertResult,
+    validate_records,
 )
 from app.watchlist.routes import load_watchlist
 
@@ -79,11 +80,9 @@ async def _company_id(session) -> uuid.UUID:
 
 @router.post("/ingest/tenders", response_model=UpsertResult, dependencies=[runner_auth])
 async def ingest(body: IngestIn, session: SessionDep) -> UpsertResult:
-    wrong = [r.portal_ref for r in body.records if r.portal != body.source]
-    if wrong:
-        raise HTTPException(422, f"records not from {body.source}: {wrong[:5]}")
+    records, skipped = validate_records(body.records, portal=body.source)
     company_id = await _company_id(session)
-    result = await service.upsert_tenders(session, company_id, body.records)
+    result = await service.upsert_tenders(session, company_id, records)
     session.add(
         CrawlRun(
             company_id=company_id,
@@ -92,10 +91,10 @@ async def ingest(body: IngestIn, session: SessionDep) -> UpsertResult:
             finished_at=datetime.now(UTC),
             status="failed" if body.error else "succeeded",
             error=body.error,
-            found=len(body.records),
+            found=len(records),
             created=result.created,
             updated=result.updated,
-            warnings=body.warnings,
+            warnings=body.warnings + skipped,
         )
     )
     await session.commit()

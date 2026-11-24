@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import CrawlRun, Tender
-from app.tenders.schemas import TenderIn
+from app.tenders.schemas import validate_records
 from app.tenders.service import upsert_tenders
 from app.watchlist.routes import load_watchlist
 from sources.base import SourceError, TenderSource
@@ -55,7 +55,8 @@ async def run_crawl(session: AsyncSession, company_id: uuid.UUID, source: Source
             timeout=30, headers={"User-Agent": settings.crawl_user_agent}, follow_redirects=True
         ) as client:
             result = await make_fetcher(source, client, settings.crawl_delay_seconds).fetch(watch, known)
-        upsert = await upsert_tenders(session, company_id, [TenderIn.from_record(r) for r in result.records])
+        records, skipped = validate_records(result.records, portal=source)
+        upsert = await upsert_tenders(session, company_id, records)
     except SourceError as exc:
         await session.rollback()
         run.status, run.error = "failed", str(exc)
@@ -64,9 +65,9 @@ async def run_crawl(session: AsyncSession, company_id: uuid.UUID, source: Source
         run.status, run.error = "failed", f"{type(exc).__name__}: {exc}"
     else:
         run.status = "succeeded"
-        run.found = len(result.records)
+        run.found = len(records)
         run.created, run.updated = upsert.created, upsert.updated
-        run.warnings = result.warnings
+        run.warnings = result.warnings + skipped
     run.finished_at = datetime.now(UTC)
     session.add(run)
     await session.commit()

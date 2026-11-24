@@ -155,7 +155,50 @@ async def test_ingest_upserts_and_records_run(client, session, company):
     assert run.warnings == ["org 'Foo' not found"]
 
 
-async def test_ingest_rejects_wrong_portal_for_source(client):
+async def test_ingest_skips_wrong_portal_for_source(client, session):
     body = {"source": "cppp", "records": [rec("R1", portal="gem").model_dump(mode="json")]}
     resp = await client.post("/ingest/tenders", json=body, headers={"X-Runner-Token": "test-runner-token"})
-    assert resp.status_code == 422
+    assert resp.status_code == 200
+    assert resp.json() == {"created": 0, "updated": 0}
+    run = (await session.execute(select(CrawlRun))).scalars().one()
+    assert any("R1" in w and "not cppp" in w for w in run.warnings)
+
+
+# --- review fixes: field limits, timezones, per-record validation ---------------------------
+
+
+async def test_long_portal_text_fields_are_stored(session, company):
+    long = "X" * 500
+    await upsert_tenders(session, company.id, [rec("L1", location=long, category=long, pincode="834001 (Ranchi)", reference_no=long)])
+    (t,) = await _get(session, company, "L1")
+    await session.refresh(t)
+    assert t.location == long and t.pincode == "834001 (Ranchi)"
+
+
+def test_amount_too_large_for_column_becomes_none():
+    assert rec(value_inr=Decimal("1" + "0" * 15)).value_inr is None
+    assert rec(value_inr=Decimal("999999999999.99")).value_inr == Decimal("999999999999.99")
+
+
+def test_naive_datetimes_are_treated_as_ist():
+    t = rec(closing_at="2026-12-01T11:00")
+    assert t.closing_at == datetime(2026, 12, 1, 11, 0, tzinfo=IST)
+
+
+async def test_manual_tender_naive_closing_is_ist(client, member_user, auth_headers):
+    resp = await client.post(
+        "/tenders", headers=auth_headers(member_user), json={"title": "From email", "closing_at": "2026-12-01T11:00"}
+    )
+    assert datetime.fromisoformat(resp.json()["closing_at"]) == datetime(2026, 12, 1, 11, 0, tzinfo=IST)
+
+
+async def test_ingest_skips_invalid_record_with_warning(client, session):
+    good = rec("G1", portal="cppp").model_dump(mode="json")
+    bad = {"portal": "cppp", "portal_ref": "B1", "title": ""}  # empty title is invalid
+    resp = await client.post(
+        "/ingest/tenders", json={"source": "cppp", "records": [good, bad]}, headers={"X-Runner-Token": "test-runner-token"}
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"created": 1, "updated": 0}
+    run = (await session.execute(select(CrawlRun))).scalars().one()
+    assert any("B1" in w for w in run.warnings)

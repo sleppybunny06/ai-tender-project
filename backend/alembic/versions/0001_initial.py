@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises: 
-Create Date: 2026-11-24 19:11:26.897079
+Create Date: 2026-11-24 19:36:05.690408
 """
 import os
 import uuid
@@ -64,15 +64,15 @@ def upgrade() -> None:
     sa.Column('portal', sa.String(length=20), nullable=False),
     sa.Column('portal_ref', sa.String(length=200), nullable=False),
     sa.Column('title', sa.Text(), nullable=False),
-    sa.Column('reference_no', sa.String(length=300), nullable=True),
+    sa.Column('reference_no', sa.Text(), nullable=True),
     sa.Column('authority', sa.Text(), nullable=True),
     sa.Column('organisation_chain', sa.Text(), nullable=True),
-    sa.Column('ministry', sa.String(length=300), nullable=True),
-    sa.Column('department', sa.String(length=300), nullable=True),
-    sa.Column('location', sa.String(length=300), nullable=True),
-    sa.Column('pincode', sa.String(length=10), nullable=True),
-    sa.Column('category', sa.String(length=300), nullable=True),
-    sa.Column('contract_type', sa.String(length=100), nullable=True),
+    sa.Column('ministry', sa.Text(), nullable=True),
+    sa.Column('department', sa.Text(), nullable=True),
+    sa.Column('location', sa.Text(), nullable=True),
+    sa.Column('pincode', sa.Text(), nullable=True),
+    sa.Column('category', sa.Text(), nullable=True),
+    sa.Column('contract_type', sa.Text(), nullable=True),
     sa.Column('covers', sa.Integer(), nullable=True),
     sa.Column('value_inr', sa.Numeric(precision=14, scale=2), nullable=True),
     sa.Column('emd_inr', sa.Numeric(precision=14, scale=2), nullable=True),
@@ -105,6 +105,7 @@ def upgrade() -> None:
     sa.Column('name', sa.String(length=200), nullable=False),
     sa.Column('role', sa.String(length=20), server_default='member', nullable=False),
     sa.Column('is_active', sa.Boolean(), server_default='true', nullable=False),
+    sa.Column('token_version', sa.Integer(), server_default='0', nullable=False),
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
