@@ -1,5 +1,22 @@
 # Deployment
 
+Order: database → backend → first admin → portal check → scheduled crawls.
+
+## Database (Supabase, free)
+
+1. Create a Supabase project. Pick the region closest to the backend (Singapore,
+   or Mumbai if the backend runs there).
+2. Project Settings → Database → Connection string → **Session pooler** (port 5432).
+   Don't use the transaction pooler (port 6543): the backend's async driver uses
+   prepared statements, which it breaks.
+3. Turn it into the backend's `DATABASE_URL` by changing the scheme and adding SSL:
+   `postgresql+psycopg://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require`
+4. Optional: set `COMPANY_NAME` on the backend before its first start. The first
+   migration stores it as the one company.
+
+A free Supabase project pauses after a week without activity. The twice-daily crawl
+keeps it active.
+
 ## Deploy the backend
 
 The backend is a Docker image built from `backend/Dockerfile`.
@@ -25,6 +42,23 @@ The backend is a Docker image built from `backend/Dockerfile`.
    `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 4. Health check path: `/health`.
 
+The container runs `alembic upgrade head` on every start (set `RUN_MIGRATIONS=false`
+to skip it), because Render's free tier has no pre-deploy command.
+
+## First admin user
+
+Render's free tier has no shell, so create the first admin from your own PC against
+the Supabase database:
+
+```powershell
+cd backend
+$env:DATABASE_URL = "<the same DATABASE_URL as the backend>"
+.\.venv\Scripts\python -m app.cli create-admin --email you@company.com --name "Your Name" --password "<at least 10 characters>"
+```
+
+That admin then adds the other users through the app (`POST /users`). There is no
+public sign-up.
+
 ### Railway
 
 New project → Deploy from GitHub repo → set the service root to `backend`
@@ -46,8 +80,29 @@ instead (see "Local runner").
 | Date | Host / region | gem | gem_data | cppp | jharkhand |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-24 | Dev PC in India (baseline, Docker) | ✅ | ✅ | ✅ | ✅ |
-
 | | Render / Railway (Singapore) — to fill in after first deploy | | | | |
+
+## Scheduled crawls (GitHub Actions)
+
+`.github/workflows/crawl.yml` runs at 07:00 and 16:00 IST. It wakes the backend and
+calls `POST /jobs/crawl`. In the GitHub repo → Settings → Secrets and variables →
+Actions, add:
+
+| Secret | Value |
+| --- | --- |
+| `API_URL` | backend URL, e.g. `https://tender-api.onrender.com` |
+| `CRON_TOKEN` | the backend's `CRON_TOKEN` |
+
+Run it once by hand (Actions → Crawl tenders → Run workflow) to check it works.
+
+## End-to-end check
+
+1. Log in: `POST /auth/login` with the admin's email and password.
+2. Add one keyword and one Jharkhand organisation to the watch list, e.g.
+   `POST /watchlist {"kind":"keyword","value":"laptop"}` and
+   `POST /watchlist {"kind":"nic_org","portal":"jharkhand","value":"BCD EinC"}`.
+3. Run the Crawl tenders workflow by hand, then after a few minutes:
+   `GET /crawl-runs` shows succeeded runs, and `GET /tenders` returns real tenders.
 
 ## Local runner (fallback for portals that refuse the host)
 
