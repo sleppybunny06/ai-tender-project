@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.auth.deps import CurrentUser, SessionDep, require_header_token
 from app.jobs.crawl import CRAWL_SOURCES, JOB_KIND_CRAWL
 from app.jobs.queue import enqueue
-from app.models import Company, CrawlRun
+from app.models import Company, CrawlRun, Job
 
 router = APIRouter(tags=["jobs"])
 cron_auth = Depends(require_header_token("X-Cron-Token", "cron_token"))
@@ -21,6 +21,7 @@ class CrawlRequest(BaseModel):
 
 class Enqueued(BaseModel):
     job_ids: list[uuid.UUID]
+    skipped: list[str] = Field(default_factory=list)  # sources already queued or running
 
 
 class CrawlRunOut(BaseModel):
@@ -40,9 +41,15 @@ class CrawlRunOut(BaseModel):
 
 async def _enqueue_crawls(session, company_id: uuid.UUID, body: CrawlRequest | None) -> Enqueued:
     sources = list(dict.fromkeys((body or CrawlRequest()).sources))
-    jobs = [await enqueue(session, JOB_KIND_CRAWL, {"source": s, "company_id": str(company_id)}) for s in sources]
+    pending = await session.execute(
+        select(Job.payload).where(Job.kind == JOB_KIND_CRAWL, Job.status.in_(("queued", "running")))
+    )
+    busy = {p.get("source") for (p,) in pending.all() if p.get("company_id") == str(company_id)}
+    jobs = [
+        await enqueue(session, JOB_KIND_CRAWL, {"source": s, "company_id": str(company_id)}) for s in sources if s not in busy
+    ]
     await session.commit()
-    return Enqueued(job_ids=[j.id for j in jobs])
+    return Enqueued(job_ids=[j.id for j in jobs], skipped=[s for s in sources if s in busy])
 
 
 @router.post("/jobs/crawl", response_model=Enqueued, status_code=status.HTTP_202_ACCEPTED, dependencies=[cron_auth])

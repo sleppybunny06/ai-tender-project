@@ -51,6 +51,8 @@ async def run_crawl(session: AsyncSession, company_id: uuid.UUID, source: Source
     try:
         watch = await load_watchlist(session, company_id)
         known = await _known(session, company_id, source)
+        # Don't hold a transaction (and a pooler connection) open during a minutes-long portal fetch.
+        await session.commit()
         async with httpx.AsyncClient(
             timeout=30, headers={"User-Agent": settings.crawl_user_agent}, follow_redirects=True
         ) as client:
