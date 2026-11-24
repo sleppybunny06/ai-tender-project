@@ -1,0 +1,219 @@
+// @vitest-environment node
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as login } from "./auth/login/route";
+import { POST as logout } from "./auth/logout/route";
+import { DELETE, GET, PATCH, POST } from "./backend/[...path]/route";
+import { UNREACHABLE, backendUrl } from "@/lib/backend.server";
+
+const BACKEND = "https://api.example.test";
+const CSRF = { "x-requested-with": "tender-app" };
+
+type Call = { url: string; init: RequestInit };
+let calls: Call[];
+let replies: Array<Response | Error>;
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+}
+
+function req(path: string, init: { method?: string; headers?: Record<string, string>; body?: string; cookies?: Record<string, string> } = {}) {
+  const headers = new Headers(init.headers);
+  if (init.cookies) headers.set("cookie", Object.entries(init.cookies).map(([k, v]) => `${k}=${v}`).join("; "));
+  return new NextRequest(`http://app.test${path}`, { method: init.method ?? "GET", headers, body: init.body });
+}
+
+const ctx = (...path: string[]) => ({ params: Promise.resolve({ path }) });
+
+function setCookies(res: Response): string[] {
+  return res.headers.getSetCookie();
+}
+
+beforeEach(() => {
+  process.env.BACKEND_URL = BACKEND;
+  calls = [];
+  replies = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL, init: RequestInit = {}) => {
+      calls.push({ url: String(url), init });
+      const next = replies.shift();
+      if (!next) throw new Error("unexpected fetch " + url);
+      if (next instanceof Error) throw next;
+      return next;
+    }),
+  );
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("backendUrl", () => {
+  it("joins the base URL and path", () => {
+    expect(backendUrl("tenders?q=1")).toBe(`${BACKEND}/tenders?q=1`);
+    process.env.BACKEND_URL = `${BACKEND}/`;
+    expect(backendUrl("/auth/me")).toBe(`${BACKEND}/auth/me`);
+  });
+  it("throws when BACKEND_URL is unset", () => {
+    delete process.env.BACKEND_URL;
+    expect(() => backendUrl("x")).toThrow();
+  });
+});
+
+describe("login", () => {
+  it("login_sets_httponly_cookies", async () => {
+    replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
+    const res = await login(req("/api/auth/login", { method: "POST", headers: CSRF, body: JSON.stringify({ email: "a@b.c", password: "pw" }) }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls[0].url).toBe(`${BACKEND}/auth/login`);
+    const cookies = setCookies(res);
+    const access = cookies.find((c) => c.startsWith("ta_access=A1"));
+    const refresh = cookies.find((c) => c.startsWith("ta_refresh=R1"));
+    for (const c of [access, refresh]) {
+      expect(c).toBeDefined();
+      expect(c).toMatch(/HttpOnly/i);
+      expect(c).toMatch(/SameSite=lax/i);
+      expect(c).toMatch(/Path=\//);
+    }
+    expect(access).toMatch(/Max-Age=900/);
+    expect(refresh).toMatch(/Max-Age=604800/);
+  });
+
+  it("login_passes_401_detail", async () => {
+    replies.push(json(401, { detail: "incorrect email or password" }));
+    const res = await login(req("/api/auth/login", { method: "POST", headers: CSRF, body: "{}" }));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ detail: "incorrect email or password" });
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it("login_passes_429_and_retry_after", async () => {
+    replies.push(json(429, { detail: "too many login attempts" }, { "retry-after": "42" }));
+    const res = await login(req("/api/auth/login", { method: "POST", headers: CSRF, body: "{}" }));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("42");
+  });
+
+  it("login_backend_down_returns_502", async () => {
+    replies.push(new TypeError("fetch failed"));
+    const res = await login(req("/api/auth/login", { method: "POST", headers: CSRF, body: "{}" }));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ detail: UNREACHABLE });
+  });
+
+  it("login_requires_csrf_header", async () => {
+    const res = await login(req("/api/auth/login", { method: "POST", body: "{}" }));
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("logout", () => {
+  it("logout_clears_cookies", async () => {
+    const res = await logout(req("/api/auth/logout", { method: "POST", headers: CSRF, cookies: { ta_access: "A1", ta_refresh: "R1" } }));
+    expect(res.status).toBe(200);
+    const cookies = setCookies(res);
+    expect(cookies.find((c) => c.startsWith("ta_access="))).toMatch(/Max-Age=0/);
+    expect(cookies.find((c) => c.startsWith("ta_refresh="))).toMatch(/Max-Age=0/);
+  });
+});
+
+describe("proxy", () => {
+  const session = { ta_access: "A1", ta_refresh: "R1" };
+
+  it("proxy_rejects_mutation_without_csrf_header", async () => {
+    const res = await POST(req("/api/backend/watchlist", { method: "POST", body: "{}", cookies: session }), ctx("watchlist"));
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it("proxy_blocks_internal_paths", async () => {
+    for (const first of ["ingest", "jobs", "diag"]) {
+      const res = await GET(req(`/api/backend/${first}/x`, { cookies: session }), ctx(first, "x"));
+      expect(res.status).toBe(404);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("proxy_requires_session", async () => {
+    const res = await GET(req("/api/backend/tenders"), ctx("tenders"));
+    expect(res.status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+
+  it("proxy_forwards_query_body_and_bearer", async () => {
+    replies.push(json(200, { items: [] }));
+    const res = await GET(
+      req("/api/backend/tenders?portal=gem&q=laptop", { cookies: session, headers: { "x-runner-token": "evil", accept: "application/json" } }),
+      ctx("tenders"),
+    );
+    expect(res.status).toBe(200);
+    expect(calls[0].url).toBe(`${BACKEND}/tenders?portal=gem&q=laptop`);
+    const sent = new Headers(calls[0].init.headers);
+    expect(sent.get("authorization")).toBe("Bearer A1");
+    expect(sent.get("x-runner-token")).toBeNull();
+    expect(sent.get("accept")).toBe("application/json");
+
+    replies.push(json(201, { id: "1" }));
+    const body = JSON.stringify({ kind: "keyword", value: "laptop" });
+    const created = await POST(
+      req("/api/backend/watchlist", { method: "POST", body, cookies: session, headers: { ...CSRF, "content-type": "application/json" } }),
+      ctx("watchlist"),
+    );
+    expect(created.status).toBe(201);
+    expect(calls[1].init.method).toBe("POST");
+    expect(new TextDecoder().decode(calls[1].init.body as ArrayBuffer)).toBe(body);
+    expect(new Headers(calls[1].init.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("proxy_refreshes_once_on_401", async () => {
+    replies.push(json(401, { detail: "invalid token" }));
+    replies.push(json(200, { access_token: "A2", refresh_token: "R2", token_type: "bearer" }));
+    replies.push(json(200, { ok: 1 }));
+    const res = await GET(req("/api/backend/auth/me", { cookies: session }), ctx("auth", "me"));
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(3);
+    expect(calls[1].url).toBe(`${BACKEND}/auth/refresh`);
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ refresh_token: "R1" });
+    expect(new Headers(calls[2].init.headers).get("authorization")).toBe("Bearer A2");
+    expect(setCookies(res).some((c) => c.startsWith("ta_access=A2"))).toBe(true);
+  });
+
+  it("proxy_refreshes_when_only_refresh_cookie_left", async () => {
+    replies.push(json(200, { access_token: "A2", refresh_token: "R2", token_type: "bearer" }));
+    replies.push(json(200, { ok: 1 }));
+    const res = await GET(req("/api/backend/auth/me", { cookies: { ta_refresh: "R1" } }), ctx("auth", "me"));
+    expect(res.status).toBe(200);
+    expect(calls[0].url).toBe(`${BACKEND}/auth/refresh`);
+  });
+
+  it("proxy_expired_refresh_clears_cookies", async () => {
+    replies.push(json(401, { detail: "invalid token" }));
+    replies.push(json(401, { detail: "invalid refresh token" }));
+    const res = await GET(req("/api/backend/auth/me", { cookies: session }), ctx("auth", "me"));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ detail: "session expired" });
+    expect(setCookies(res).find((c) => c.startsWith("ta_access="))).toMatch(/Max-Age=0/);
+  });
+
+  it("proxy_backend_down_returns_502_with_message", async () => {
+    replies.push(new TypeError("fetch failed"));
+    const res = await GET(req("/api/backend/tenders", { cookies: session }), ctx("tenders"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ detail: UNREACHABLE });
+  });
+
+  it("proxy_passes_204", async () => {
+    replies.push(new Response(null, { status: 204 }));
+    const res = await DELETE(req("/api/backend/watchlist/1", { method: "DELETE", headers: CSRF, cookies: session }), ctx("watchlist", "1"));
+    expect(res.status).toBe(204);
+    expect(await res.text()).toBe("");
+  });
+
+  it("proxy_passes_backend_errors_through", async () => {
+    replies.push(json(409, { detail: "already on the watch list" }));
+    const res = await PATCH(req("/api/backend/x", { method: "PATCH", headers: CSRF, body: "{}", cookies: session }), ctx("x"));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ detail: "already on the watch list" });
+  });
+});

@@ -1,0 +1,122 @@
+import "server-only";
+import { NextRequest, NextResponse } from "next/server";
+
+// The browser never sees backend tokens: they live in httpOnly cookies set here, and every API call
+// goes through forward(), which adds the bearer token and refreshes it once when it has expired.
+
+export const ACCESS_COOKIE = "ta_access";
+export const REFRESH_COOKIE = "ta_refresh";
+export const UNREACHABLE = "The server is waking up or unreachable. Try again in a minute.";
+export const CSRF_HEADER = "x-requested-with";
+export const CSRF_VALUE = "tender-app";
+
+const ACCESS_MAX_AGE = 900; // backend access token lifetime
+const REFRESH_MAX_AGE = 604800; // 7 days
+const TIMEOUT_MS = 60_000; // free hosts take tens of seconds to wake
+const BLOCKED_PREFIXES = new Set(["ingest", "jobs", "diag"]); // shared-token endpoints, never browser-facing
+const FORWARDED_HEADERS = ["content-type", "accept"];
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+type Tokens = { access_token: string; refresh_token: string };
+
+export function backendUrl(path: string): string {
+  const base = process.env.BACKEND_URL;
+  if (!base) throw new Error("BACKEND_URL is not set");
+  return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+}
+
+const cookieOptions = (maxAge: number) => ({
+  httpOnly: true,
+  sameSite: "lax" as const,
+  path: "/",
+  secure: process.env.NODE_ENV !== "development",
+  maxAge,
+});
+
+export function setSessionCookies(res: NextResponse, tokens: Tokens): void {
+  res.cookies.set(ACCESS_COOKIE, tokens.access_token, cookieOptions(ACCESS_MAX_AGE));
+  res.cookies.set(REFRESH_COOKIE, tokens.refresh_token, cookieOptions(REFRESH_MAX_AGE));
+}
+
+export function clearSessionCookies(res: NextResponse): void {
+  res.cookies.set(ACCESS_COOKIE, "", cookieOptions(0));
+  res.cookies.set(REFRESH_COOKIE, "", cookieOptions(0));
+}
+
+export function detail(status: number, message: string, init: ResponseInit = {}): NextResponse {
+  return NextResponse.json({ detail: message }, { ...init, status });
+}
+
+/** 403 unless a mutating request carries the custom header a cross-site form cannot send. */
+export function csrfCheck(req: NextRequest): NextResponse | null {
+  if (MUTATING.has(req.method) && req.headers.get(CSRF_HEADER) !== CSRF_VALUE) {
+    return detail(403, "missing X-Requested-With");
+  }
+  return null;
+}
+
+async function backendFetch(url: string, init: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+}
+
+/** Exchange a refresh token for a new pair; null when the backend refuses it. Network errors propagate. */
+async function refreshTokens(refreshToken: string): Promise<Tokens | null> {
+  const res = await backendFetch(backendUrl("auth/refresh"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  return res.ok ? ((await res.json()) as Tokens) : null;
+}
+
+async function relay(res: Response): Promise<NextResponse> {
+  const headers = new Headers();
+  const type = res.headers.get("content-type");
+  if (type) headers.set("content-type", type);
+  const retryAfter = res.headers.get("retry-after");
+  if (retryAfter) headers.set("retry-after", retryAfter);
+  if (res.status === 204 || res.status === 304) return new NextResponse(null, { status: res.status, headers });
+  return new NextResponse(await res.arrayBuffer(), { status: res.status, headers });
+}
+
+export async function forward(req: NextRequest, path: string[]): Promise<NextResponse> {
+  const blocked = csrfCheck(req);
+  if (blocked) return blocked;
+  if (path.length === 0 || BLOCKED_PREFIXES.has(path[0])) return detail(404, "not found");
+
+  let access = req.cookies.get(ACCESS_COOKIE)?.value;
+  const refresh = req.cookies.get(REFRESH_COOKIE)?.value;
+  if (!access && !refresh) return detail(401, "not logged in");
+
+  const url = backendUrl(path.map(encodeURIComponent).join("/") + req.nextUrl.search);
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+  const send = (token: string) => {
+    const headers = new Headers({ authorization: `Bearer ${token}` });
+    for (const name of FORWARDED_HEADERS) {
+      const value = req.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return backendFetch(url, { method: req.method, headers, body });
+  };
+
+  try {
+    let renewed: Tokens | null = null;
+    let res: Response | null = access ? await send(access) : null;
+    if ((res === null || res.status === 401) && refresh) {
+      renewed = await refreshTokens(refresh);
+      if (!renewed) {
+        const out = detail(401, "session expired");
+        clearSessionCookies(out);
+        return out;
+      }
+      access = renewed.access_token;
+      res = await send(access);
+    }
+    if (res === null) return detail(401, "not logged in");
+    const out = await relay(res);
+    if (renewed) setSessionCookies(out, renewed);
+    return out;
+  } catch {
+    return detail(502, UNREACHABLE);
+  }
+}
