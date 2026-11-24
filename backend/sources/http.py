@@ -10,8 +10,13 @@ from sources.base import SourceError
 RETRIES = 2  # so 3 attempts in all
 
 
-async def send_with_retry(send: Callable[[], Awaitable[httpx.Response]], what: str, backoff: float) -> httpx.Response:
-    """Retry network errors and 5xx responses; 4xx and success return or raise at once."""
+async def send_with_retry(
+    send: Callable[[], Awaitable[httpx.Response]],
+    what: str,
+    backoff: float,
+    accept: frozenset[int] = frozenset(),
+) -> httpx.Response:
+    """Retry network errors and 5xx responses; 4xx raise at once unless listed in `accept`."""
     last: Exception | None = None
     for attempt in range(RETRIES + 1):
         if attempt and backoff:
@@ -21,6 +26,8 @@ async def send_with_retry(send: Callable[[], Awaitable[httpx.Response]], what: s
         except httpx.TransportError as exc:
             last = exc
             continue
+        if resp.status_code in accept:
+            return resp
         if resp.status_code >= 500:
             last = httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
             continue

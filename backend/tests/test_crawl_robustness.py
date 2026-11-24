@@ -218,22 +218,49 @@ async def test_gem_hyphenated_keyword_is_searched_with_spaces():
     def data(request):
         kw, _ = _page_of(request)
         seen.append(kw)
-        return httpx.Response(404) if "-" in kw else httpx.Response(200, json=_resp([]))
+        return httpx.Response(404) if "-" in kw else httpx.Response(200, json=_resp([_doc(7)] if _ == 1 else []))
 
     with respx.mock(assert_all_called=False) as router:
         router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
         router.post(GEM_DATA).mock(side_effect=data)
         async with httpx.AsyncClient() as client:
             result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["audio-visual"]), {})
-    assert seen == ["audio visual"]
+    assert seen and set(seen) == {"audio visual"}
     assert result.warnings == []
+
+
+async def test_gem_404_means_no_results_not_an_error():
+    # GeM answers 404 when a search matches nothing (seen live 2026-11-24 with "photographer").
+    def data(request):
+        kw, page = _page_of(request)
+        if kw == "photographer":
+            return httpx.Response(404)
+        return httpx.Response(200, json=_resp([_doc(1)] if page == 1 else []))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["photographer", "laptop"]), {})
+    assert [r.portal_ref for r in result.records] == ["GEM/2026/B/1"]
+    assert result.warnings == []
+
+
+async def test_gem_all_keywords_empty_warns():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).respond(404)
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["a", "b"]), {})
+    assert result.records == []
+    assert result.warnings == ["GeM: no open bids matched any keyword (if this persists, check that the GeM site hasn't changed)"]
 
 
 async def test_gem_keyword_search_error_is_warning_and_others_continue():
     def data(request):
         kw, page = _page_of(request)
         if kw == "broken":
-            return httpx.Response(404)
+            return httpx.Response(500)
         return httpx.Response(200, json=_resp([_doc(1)] if page == 1 else []))
 
     with respx.mock(assert_all_called=False) as router:
@@ -248,7 +275,7 @@ async def test_gem_keyword_search_error_is_warning_and_others_continue():
 async def test_gem_every_keyword_failing_is_fatal():
     with respx.mock(assert_all_called=False) as router:
         router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
-        router.post(GEM_DATA).respond(404)
+        router.post(GEM_DATA).respond(500)
         async with httpx.AsyncClient() as client:
             with pytest.raises(SourceError, match="every"):
                 await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["a", "b"]), {})

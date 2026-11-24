@@ -104,7 +104,10 @@ class GemFetcher:
             ),
             "GeM bid data request",
             backoff=self.delay * 2,
+            accept=frozenset({404}),
         )
+        if resp.status_code == 404:  # GeM's answer when a search matches nothing
+            return []
         try:
             data = resp.json()
         except ValueError:
@@ -136,6 +139,8 @@ class GemFetcher:
                 result.warnings.append(f"GeM: search for '{keyword}' failed: {exc}")
         if watch.keywords and len(failed) == len(watch.keywords):
             raise SourceError(f"GeM: every keyword search failed (last error: {failed[-1]})")
+        if watch.keywords and not failed and not found:
+            result.warnings.append("GeM: no open bids matched any keyword (if this persists, check that the GeM site hasn't changed)")
         # Bids the team is working on: search each by its number so date extensions are seen
         # even when the bid sits far down the newest-first list.
         for ref in recheck:
