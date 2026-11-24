@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from app.auth.routes import router as auth_router
 from app.diag.routes import router as diag_router
+from app.tenders.routes import router as tenders_router
 
 
 def create_app(start_jobs: bool = True) -> FastAPI:
@@ -13,6 +14,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(diag_router)
+    app.include_router(tenders_router)
     return app
 
 
