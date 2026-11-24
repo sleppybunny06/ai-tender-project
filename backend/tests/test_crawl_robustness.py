@@ -117,6 +117,35 @@ async def test_nic_persistent_list_failure_is_fatal():
     assert route.call_count == 3
 
 
+async def test_one_org_list_failing_is_warning_and_other_orgs_continue():
+    # Seen live 2026-11-24: a network blip 10 minutes into a 250-organisation CPPP walk lost the whole run.
+    base = _portal(_org_pages())
+    state = {"lists": 0}
+
+    def handler(request):
+        if request.url.params.get("component") == "$DirectLink" and request.url.params.get("page") == "FrontEndTendersByOrganisation":
+            state["lists"] += 1
+            if state["lists"] <= 3:  # the first organisation's list fails on every attempt
+                raise httpx.ConnectError("getaddrinfo failed")
+        return base(request)
+
+    result, _ = await _nic(handler, WatchSpec(keywords=["hostel"]))
+    assert result.records  # later organisations were still read
+    assert any("could not read the tender list" in w for w in result.warnings)
+
+
+async def test_every_org_list_failing_is_fatal():
+    base = _portal(_org_pages())
+
+    def handler(request):
+        if request.url.params.get("component") == "$DirectLink":
+            raise httpx.ConnectError("getaddrinfo failed")
+        return base(request)
+
+    with pytest.raises(SourceError, match="no organisation"):
+        await _nic(handler, BCD)
+
+
 # --- NIC: corrigenda on watched tenders --------------------------------------------------------
 
 

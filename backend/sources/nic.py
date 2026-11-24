@@ -294,9 +294,17 @@ class NicFetcher:
                 watched.add(org.name.strip().lower())
         to_walk = [o for o in orgs if keywords or o.name.strip().lower() in watched]
 
+        lists_failed = 0
         for org in to_walk:
             take_all = org.name.strip().lower() in watched
-            list_html = await self._get(org.href)
+            try:
+                list_html = await self._get(org.href)
+            except CaptchaError:
+                raise
+            except SourceError as exc:  # one organisation's page must not sink a long walk
+                lists_failed += 1
+                result.warnings.append(f"{self.portal}: could not read the tender list for {org.name}: {exc}")
+                continue
             rows = parse_org_tenders(list_html)
             if not rows and org.count and _has_captcha(list_html):
                 raise self._captcha(f"the tender list for {org.name}")
@@ -318,5 +326,7 @@ class NicFetcher:
                 if detail:
                     found.setdefault(detail["tender_id"], self._record(detail, row))
 
+        if to_walk and lists_failed == len(to_walk):
+            raise SourceError(f"{self.portal}: no organisation's tender list could be read ({lists_failed} failed)")
         result.records = list(found.values())
         return result
