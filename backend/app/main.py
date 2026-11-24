@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from app.diag.routes import router as diag_router
 
 
-def create_app() -> FastAPI:
+def create_app(start_jobs: bool = True) -> FastAPI:
     app = FastAPI(title="Tender API")
 
     @app.get("/health")
