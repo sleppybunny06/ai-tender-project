@@ -125,24 +125,51 @@ class GemFetcher:
         categories = [c.lower() for c in watch.gem_categories]
         token = await self._csrf_token()
         found: dict[str, TenderRecord] = {}
+        failed: list[str] = []
         for keyword in watch.keywords:
-            for page in range(1, self.max_pages + 1):
-                records = await self._page(token, keyword, page)
-                if not records:
-                    break
-                for record in records:
-                    if categories and not any(c in record.title.lower() for c in categories):
-                        continue
-                    found.setdefault(record.portal_ref, record)
-                if all(r.portal_ref in known for r in records):
-                    break
+            try:
+                await self._search_keyword(token, keyword, categories, known, found)
+            except CaptchaError:
+                raise
+            except SourceError as exc:  # one bad keyword must not sink the whole run
+                failed.append(str(exc))
+                result.warnings.append(f"GeM: search for '{keyword}' failed: {exc}")
+        if watch.keywords and len(failed) == len(watch.keywords):
+            raise SourceError(f"GeM: every keyword search failed (last error: {failed[-1]})")
         # Bids the team is working on: search each by its number so date extensions are seen
         # even when the bid sits far down the newest-first list.
         for ref in recheck:
             if ref in found:
                 continue
-            match = next((r for r in await self._page(token, ref, 1) if r.portal_ref == ref), None)
+            try:
+                match = next((r for r in await self._page(token, ref, 1) if r.portal_ref == ref), None)
+            except CaptchaError:
+                raise
+            except SourceError as exc:
+                result.warnings.append(f"GeM: recheck of {ref} failed: {exc}")
+                continue
             if match is not None:
                 found[ref] = match
         result.records = list(found.values())
         return result
+
+    async def _search_keyword(
+        self,
+        token: str,
+        keyword: str,
+        categories: list[str],
+        known: dict[str, datetime | None],
+        found: dict[str, TenderRecord],
+    ) -> None:
+        # GeM's search answers 404 to a hyphen in the term ("audio-visual"); spaces find the same bids.
+        term = " ".join(keyword.replace("-", " ").split())
+        for page in range(1, self.max_pages + 1):
+            records = await self._page(token, term, page)
+            if not records:
+                return
+            for record in records:
+                if categories and not any(c in record.title.lower() for c in categories):
+                    continue
+                found.setdefault(record.portal_ref, record)
+            if all(r.portal_ref in known for r in records):
+                return
