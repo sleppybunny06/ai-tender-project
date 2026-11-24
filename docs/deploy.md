@@ -59,6 +59,19 @@ $env:DATABASE_URL = "<the same DATABASE_URL as the backend>"
 That admin then adds the other users through the app (`POST /users`). There is no
 public sign-up.
 
+Then load the company's starting keywords (from its category list) into the watch list.
+It's safe to run again; it only adds keywords that are missing:
+
+```powershell
+.\.venv\Scripts\python -m app.cli seed-keywords
+```
+
+With keywords on the watch list, the CPPP and Jharkhand crawls read **every**
+organisation's tender list and open only the tenders whose title matches a keyword.
+Jharkhand takes about 70 requests and 2–3 minutes per run (measured 2026-11-24, 27
+matches). CPPP has about 250 organisations, so allow about 15 minutes. Organisations on
+the watch list contribute all their tenders, whatever the keywords say.
+
 ### Railway
 
 New project → Deploy from GitHub repo → set the service root to `backend`

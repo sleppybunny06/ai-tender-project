@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup, Tag
 
 from sources.base import CaptchaError, FetchResult, SourceError, TenderRecord, WatchSpec
 from sources.http import send_with_retry
+from sources.matching import matches_any
 from sources.parsing import parse_inr, parse_nic_datetime
 
 NIC_PORTALS = {
@@ -256,19 +257,27 @@ class NicFetcher:
         )
 
     async def fetch(self, watch: WatchSpec, known: dict[str, datetime | None]) -> FetchResult:
+        """Keywords set: every organisation's list is read and only tenders whose title matches a keyword are
+        opened (titles are on the list pages, so non-matching tenders cost nothing extra). Watched organisations
+        contribute all their tenders. Rechecked tenders are re-opened wherever they appear."""
         result = FetchResult()
         found: dict[str, TenderRecord] = {}
+        opened: set[str] = set()
         recheck = set(watch.recheck.get(self.portal, []))
+        keywords = watch.keywords
 
-        # 1. Home page latest tenders. Their tender IDs are only on the detail page, so each is opened.
+        # 1. Home page latest tenders. Their tender IDs are only on the detail page, so a row is opened when it
+        #    matches a keyword (or always, when there are no keywords).
         home_html = await self._get(self.base)
         for row in parse_home_latest(home_html)[:MAX_HOME_ROWS]:
+            if keywords and not matches_any(row.title, keywords):
+                continue
             detail = await self._detail(row.detail_href, row.reference_no or row.title[:60], result.warnings)
             if detail:
+                opened.add(detail["tender_id"])
                 found.setdefault(detail["tender_id"], self._record(detail, row))
 
-        # 2. Watched organisations.
-        wanted = watch.nic_orgs.get(self.portal, [])
+        # 2. Organisations: all of them when searching by keyword, otherwise only the watched ones.
         org_html = await self._get(self.org_page_url)
         orgs = parse_org_list(org_html)
         if not orgs:
@@ -276,11 +285,17 @@ class NicFetcher:
                 raise self._captcha("the organisation list")
             raise SourceError(f"{self.portal}: the organisation list could not be read (no organisations found)")
         by_name = {o.name.strip().lower(): o for o in orgs}
-        for name in wanted:
+        watched: set[str] = set()
+        for name in watch.nic_orgs.get(self.portal, []):
             org = by_name.get(name.strip().lower())
             if org is None:
                 result.warnings.append(f"{self.portal}: organisation '{name}' not found on the portal")
-                continue
+            else:
+                watched.add(org.name.strip().lower())
+        to_walk = [o for o in orgs if keywords or o.name.strip().lower() in watched]
+
+        for org in to_walk:
+            take_all = org.name.strip().lower() in watched
             list_html = await self._get(org.href)
             rows = parse_org_tenders(list_html)
             if not rows and org.count and _has_captcha(list_html):
@@ -290,11 +305,15 @@ class NicFetcher:
                     f"{self.portal}: {org.name} lists {org.count} tenders but only {len(rows)} could be read"
                 )
             for row in rows:
-                if not row.tender_id or not row.detail_href or row.tender_id in found:
+                if not row.tender_id or not row.detail_href or row.tender_id in opened:
+                    continue
+                wanted = take_all or row.tender_id in recheck or matches_any(row.title, keywords)
+                if not wanted:
                     continue
                 unchanged = row.tender_id in known and known[row.tender_id] == row.closing_at
                 if unchanged and row.tender_id not in recheck:
                     continue
+                opened.add(row.tender_id)
                 detail = await self._detail(row.detail_href, row.tender_id, result.warnings)
                 if detail:
                     found.setdefault(detail["tender_id"], self._record(detail, row))
