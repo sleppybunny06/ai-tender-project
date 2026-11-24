@@ -9,6 +9,7 @@ import httpx
 
 from sources.base import CaptchaError, FetchResult, SourceError, TenderRecord, WatchSpec
 from sources.http import send_with_retry
+from sources.matching import matches_any
 from sources.parsing import parse_gem_datetime
 
 GEM_BASE = "https://bidplus.gem.gov.in"
@@ -75,10 +76,12 @@ def _payload(keyword: str, page: int) -> str:
 class GemFetcher:
     name = "gem"
 
-    def __init__(self, client: httpx.AsyncClient, delay: float, max_pages: int = 20):
+    def __init__(self, client: httpx.AsyncClient, delay: float, max_pages: int = 20, require_title_match: bool = True):
         self.client = client
         self.delay = delay
         self.max_pages = max_pages
+        # GeM's search also matches inside specifications; keep a bid only if its item title has a keyword.
+        self.require_title_match = require_title_match
         self._requests = 0
 
     async def _pause(self) -> None:
@@ -131,7 +134,7 @@ class GemFetcher:
         failed: list[str] = []
         for keyword in watch.keywords:
             try:
-                await self._search_keyword(token, keyword, categories, known, found)
+                await self._search_keyword(token, keyword, categories, known, found, watch.keywords)
             except CaptchaError:
                 raise
             except SourceError as exc:  # one bad keyword must not sink the whole run
@@ -165,6 +168,7 @@ class GemFetcher:
         categories: list[str],
         known: dict[str, datetime | None],
         found: dict[str, TenderRecord],
+        keywords: list[str],
     ) -> None:
         # GeM's search answers 404 to a hyphen in the term ("audio-visual"); spaces find the same bids.
         term = " ".join(keyword.replace("-", " ").split())
@@ -174,6 +178,8 @@ class GemFetcher:
                 return
             for record in records:
                 if categories and not any(c in record.title.lower() for c in categories):
+                    continue
+                if self.require_title_match and not matches_any(record.title, keywords):
                     continue
                 found.setdefault(record.portal_ref, record)
             if all(r.portal_ref in known for r in records):

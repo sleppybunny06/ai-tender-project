@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     crawl_mode_cppp: CrawlMode = "hosted"
     crawl_mode_jharkhand: CrawlMode = "hosted"
     gem_max_pages: int = 20
+    gem_require_title_match: bool = True
     job_poll_seconds: float = 5.0
     job_stale_minutes: int = 15
     job_max_attempts: int = 3

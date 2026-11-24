@@ -96,7 +96,7 @@ async def test_fetch_stops_on_empty_page_and_max_pages():
         router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
         route = router.post(GEM_DATA).mock(side_effect=data)
         async with httpx.AsyncClient() as client:
-            result = await GemFetcher(client, delay=0, max_pages=3).fetch(WatchSpec(keywords=["x"]), {})
+            result = await GemFetcher(client, delay=0, max_pages=3, require_title_match=False).fetch(WatchSpec(keywords=["x"]), {})
     assert route.call_count == 3
     assert len(result.records) == 6
 

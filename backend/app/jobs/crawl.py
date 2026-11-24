@@ -24,7 +24,8 @@ Source = Literal["gem", "cppp", "jharkhand"]
 
 def make_fetcher(source: str, client: httpx.AsyncClient, delay: float) -> TenderSource:
     if source == "gem":
-        return GemFetcher(client, delay=delay, max_pages=get_settings().gem_max_pages)
+        settings = get_settings()
+        return GemFetcher(client, delay=delay, max_pages=settings.gem_max_pages, require_title_match=settings.gem_require_title_match)
     return NicFetcher(source, client, delay=delay)
 
 

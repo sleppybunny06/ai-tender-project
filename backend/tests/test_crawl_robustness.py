@@ -224,7 +224,7 @@ async def test_gem_hyphenated_keyword_is_searched_with_spaces():
         router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
         router.post(GEM_DATA).mock(side_effect=data)
         async with httpx.AsyncClient() as client:
-            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["audio-visual"]), {})
+            result = await GemFetcher(client, delay=0, require_title_match=False).fetch(WatchSpec(keywords=["audio-visual"]), {})
     assert seen and set(seen) == {"audio visual"}
     assert result.warnings == []
 
@@ -244,6 +244,32 @@ async def test_gem_404_means_no_results_not_an_error():
             result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["photographer", "laptop"]), {})
     assert [r.portal_ref for r in result.records] == ["GEM/2026/B/1"]
     assert result.warnings == []
+
+
+async def test_gem_keeps_only_bids_whose_title_has_a_keyword():
+    # Seen live 2026-11-24: GeM's search matched groceries and cement for IT keywords (146 of 285 bids).
+    def data(request):
+        _, page = _page_of(request)
+        docs = [_doc(1, "High End Desktop Computer"), _doc(2, "Channa,Green Peas,Edible Oil"), _doc(3, "Antivirus Software")]
+        return httpx.Response(200, json=_resp(docs if page == 1 else []))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            strict = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["desktop", "software"]), {})
+            loose = await GemFetcher(client, delay=0, require_title_match=False).fetch(WatchSpec(keywords=["desktop", "software"]), {})
+    assert sorted(r.portal_ref for r in strict.records) == ["GEM/2026/B/1", "GEM/2026/B/3"]
+    assert len(loose.records) == 3
+
+
+async def test_gem_rechecked_bid_kept_even_without_keyword_in_title():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).respond(200, json=_resp([_doc(9, "Office Chair")]))
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["desktop"], recheck={"gem": ["GEM/2026/B/9"]}), {})
+    assert [r.portal_ref for r in result.records] == ["GEM/2026/B/9"]
 
 
 async def test_gem_all_keywords_empty_warns():
