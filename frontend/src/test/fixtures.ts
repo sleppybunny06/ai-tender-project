@@ -1,0 +1,39 @@
+import type { Tender } from "@/lib/types";
+
+export function tender(overrides: Partial<Tender> = {}): Tender {
+  return {
+    id: "t1",
+    portal: "jharkhand",
+    portal_ref: "2026_BCD_121399_1",
+    title: "Renovation of Boundary Wall, Main Gate",
+    reference_no: "BCD/Div.No.-1, Ranchi/51/ 2026-27",
+    authority: "E.E. BCD, Building Division No.-1, Ranchi",
+    organisation_chain: "BCD EinC||BCD CE",
+    ministry: null,
+    department: null,
+    location: "Ranchi",
+    pincode: "834001",
+    category: "Civil Works - Buildings",
+    contract_type: "Works",
+    covers: 2,
+    value_inr: "9754441.00",
+    emd_inr: "195100.00",
+    emd_exempt: false,
+    tender_fee_inr: "10000.00",
+    published_at: "2026-11-24T05:30:00Z",
+    closing_at: "2099-12-01T05:30:00Z",
+    opening_at: "2099-12-02T05:30:00Z",
+    bid_validity_days: 30,
+    work_period_days: 30,
+    portal_url: "https://jharkhandtenders.gov.in/nicgep/app?page=FrontEndTendersByOrganisation&service=page",
+    expected_documents: ["Tendernotice_1.pdf", "BOQ_164278.xls"],
+    raw: {},
+    status: "new",
+    documents_changed: false,
+    created_at: "2026-11-24T06:00:00Z",
+    updated_at: "2026-11-24T06:00:00Z",
+    ...overrides,
+  };
+}
+
+export const page = (items: Tender[], total = items.length, pageNo = 1) => ({ items, total, page: pageNo, page_size: 50 });
