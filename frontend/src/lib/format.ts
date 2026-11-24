@@ -25,6 +25,10 @@ export function formatIst(iso: string | null | undefined): string {
 export type ClosingTone = "closed" | "urgent" | "soon" | "open" | "unknown";
 
 const DAY_MS = 24 * 3600_000;
+const IST_OFFSET_MS = 5.5 * 3600_000;
+
+/** Calendar day number in IST, so "today"/"tomorrow" match the wall calendar in India. */
+const istDay = (d: Date) => Math.floor((d.getTime() + IST_OFFSET_MS) / DAY_MS);
 
 export function closingLabel(
   iso: string | null | undefined,
@@ -34,8 +38,8 @@ export function closingLabel(
   if (!d) return { text: "No closing date", tone: "unknown" };
   const left = d.getTime() - now.getTime();
   if (left <= 0) return { text: "Closed", tone: "closed" };
-  if (left < DAY_MS) return { text: "Closes today", tone: "urgent" };
-  const days = Math.max(1, Math.floor(left / DAY_MS));
-  const text = `Closes in ${days} ${days === 1 ? "day" : "days"}`;
-  return { text, tone: left < 3 * DAY_MS ? "soon" : "open" };
+  const days = istDay(d) - istDay(now);
+  if (days <= 0) return { text: "Closes today", tone: "urgent" };
+  if (days === 1) return { text: "Closes tomorrow", tone: left < DAY_MS ? "urgent" : "soon" };
+  return { text: `Closes in ${days} days`, tone: days <= 2 ? "soon" : "open" };
 }

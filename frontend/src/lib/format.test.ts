@@ -35,13 +35,21 @@ describe("closingLabel", () => {
   const now = new Date("2026-11-24T06:30:00Z"); // 12:00 IST
   const plus = (hours: number) => new Date(now.getTime() + hours * 3600_000).toISOString();
 
-  it("under a day is urgent", () => {
+  it("later the same IST day is today and urgent", () => {
     expect(closingLabel(plus(3), now)).toEqual({ text: "Closes today", tone: "urgent" });
   });
-  it("under three days is soon", () => {
-    expect(closingLabel(plus(60), now)).toEqual({ text: "Closes in 2 days", tone: "soon" });
+  it("the next IST calendar day is tomorrow, even under 24 hours away", () => {
+    // Seen live: at 9 pm a bid closing 4 pm the next day said "Closes today".
+    const ninePm = new Date("2026-11-24T15:30:00Z");
+    expect(closingLabel("2026-11-25T10:30:00Z", ninePm)).toEqual({ text: "Closes tomorrow", tone: "urgent" });
   });
-  it("later is open", () => {
+  it("tomorrow but over a day away is soon, not urgent", () => {
+    const sixAm = new Date("2026-11-24T00:30:00Z"); // 06:00 IST
+    expect(closingLabel("2026-11-25T14:30:00Z", sixAm)).toEqual({ text: "Closes tomorrow", tone: "soon" });
+  });
+  it("counts IST calendar days", () => {
+    expect(closingLabel(plus(48), now)).toEqual({ text: "Closes in 2 days", tone: "soon" }); // 26 Nov 12:00 IST
+    expect(closingLabel(plus(60), now)).toEqual({ text: "Closes in 3 days", tone: "open" }); // 27 Nov 00:00 IST
     expect(closingLabel(plus(240), now)).toEqual({ text: "Closes in 10 days", tone: "open" });
   });
   it("past is closed", () => {
