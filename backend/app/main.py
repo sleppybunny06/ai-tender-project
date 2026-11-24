@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from app.auth.routes import router as auth_router
 from app.diag.routes import router as diag_router
 
 
@@ -10,6 +11,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    app.include_router(auth_router)
     app.include_router(diag_router)
     return app
 

@@ -1,0 +1,138 @@
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from app.activity import log_activity
+from app.auth.deps import AdminUser, CurrentUser, SessionDep
+from app.auth.security import InvalidToken, TokenPair, create_tokens, decode_token, hash_password, verify_password
+from app.models import User
+
+router = APIRouter(tags=["auth"])
+
+Role = Literal["admin", "member"]
+BAD_LOGIN = "incorrect email or password"
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class RefreshIn(BaseModel):
+    refresh_token: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    email: str
+    name: str
+    role: str
+    is_active: bool
+    created_at: datetime
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=10, max_length=200)
+    role: Role = "member"
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    role: Role | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=10, max_length=200)
+
+
+@router.post("/auth/login", response_model=TokenPair)
+async def login(body: LoginIn, session: SessionDep) -> TokenPair:
+    user = (await session.execute(select(User).where(User.email == body.email.strip().lower()))).scalar_one_or_none()
+    if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, BAD_LOGIN)
+    return create_tokens(user.id)
+
+
+@router.post("/auth/refresh", response_model=TokenPair)
+async def refresh(body: RefreshIn, session: SessionDep) -> TokenPair:
+    try:
+        user_id = decode_token(body.refresh_token, "refresh")
+    except InvalidToken:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid refresh token") from None
+    user = await session.get(User, user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid refresh token")
+    return create_tokens(user.id)
+
+
+@router.get("/auth/me", response_model=UserOut)
+async def me(user: CurrentUser) -> User:
+    return user
+
+
+@router.get("/users", response_model=list[UserOut])
+async def list_users(admin: AdminUser, session: SessionDep) -> list[User]:
+    rows = await session.execute(select(User).where(User.company_id == admin.company_id).order_by(User.created_at))
+    return list(rows.scalars())
+
+
+@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+async def create_user(body: UserCreate, admin: AdminUser, session: SessionDep) -> User:
+    email = body.email.strip().lower()
+    exists = await session.scalar(select(func.count()).select_from(User).where(User.email == email))
+    if exists:
+        raise HTTPException(status.HTTP_409_CONFLICT, "email already in use")
+    user = User(
+        company_id=admin.company_id,
+        email=email,
+        name=body.name.strip(),
+        role=body.role,
+        password_hash=hash_password(body.password),
+    )
+    session.add(user)
+    try:
+        await session.flush()
+    except IntegrityError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "email already in use") from None
+    await log_activity(
+        session,
+        company_id=admin.company_id,
+        user_id=admin.id,
+        action="user.created",
+        entity_type="user",
+        entity_id=user.id,
+        details={"email": email, "role": body.role},
+    )
+    await session.commit()
+    return user
+
+
+@router.patch("/users/{user_id}", response_model=UserOut)
+async def update_user(user_id: uuid.UUID, body: UserUpdate, admin: AdminUser, session: SessionDep) -> User:
+    user = await session.get(User, user_id)
+    if user is None or user.company_id != admin.company_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    changes = body.model_dump(exclude_unset=True)
+    if "password" in changes:
+        user.password_hash = hash_password(changes.pop("password"))
+        changes["password"] = "changed"
+    for field in ("name", "role", "is_active"):
+        if field in changes:
+            setattr(user, field, changes[field])
+    await log_activity(
+        session,
+        company_id=admin.company_id,
+        user_id=admin.id,
+        action="user.updated",
+        entity_type="user",
+        entity_id=user.id,
+        details=changes,
+    )
+    await session.commit()
+    return user

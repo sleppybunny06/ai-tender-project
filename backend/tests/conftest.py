@@ -64,6 +64,36 @@ async def company(session):
     return (await session.execute(select(Company))).scalars().first()
 
 
+async def _make_user(session, company, *, email: str, role: str, password: str = "Passw0rd!long"):
+    from app.auth.security import hash_password
+    from app.models import User
+
+    user = User(company_id=company.id, email=email, name=email.split("@")[0], role=role, password_hash=hash_password(password))
+    session.add(user)
+    await session.flush()
+    return user
+
+
+@pytest.fixture
+async def admin_user(session, company):
+    return await _make_user(session, company, email="admin@example.com", role="admin")
+
+
+@pytest.fixture
+async def member_user(session, company):
+    return await _make_user(session, company, email="member@example.com", role="member")
+
+
+@pytest.fixture
+def auth_headers():
+    from app.auth.security import create_tokens
+
+    def _headers(user) -> dict[str, str]:
+        return {"Authorization": f"Bearer {create_tokens(user.id).access_token}"}
+
+    return _headers
+
+
 @pytest.fixture
 async def client(session):
     from app.db import get_session
