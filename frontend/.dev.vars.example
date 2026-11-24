@@ -1,0 +1,3 @@
+# Copy to .dev.vars (git-ignored). Read by `next dev` and `npm run preview`.
+BACKEND_URL=http://localhost:8000
+NEXTJS_ENV=development
