@@ -2,14 +2,24 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.activity import log_activity
 from app.auth.deps import AdminUser, CurrentUser, SessionDep
-from app.auth.security import InvalidToken, TokenPair, create_tokens, decode_token, hash_password, verify_password
+from app.auth.ratelimit import login_limiter
+from app.auth.security import (
+    DUMMY_HASH,
+    InvalidToken,
+    TokenPair,
+    create_tokens,
+    decode_token,
+    hash_password,
+    verify_password,
+)
 from app.models import User
 
 router = APIRouter(tags=["auth"])
@@ -52,23 +62,34 @@ class UserUpdate(BaseModel):
 
 
 @router.post("/auth/login", response_model=TokenPair)
-async def login(body: LoginIn, session: SessionDep) -> TokenPair:
-    user = (await session.execute(select(User).where(User.email == body.email.strip().lower()))).scalar_one_or_none()
-    if user is None or not user.is_active or not verify_password(body.password, user.password_hash):
+async def login(body: LoginIn, request: Request, session: SessionDep) -> TokenPair:
+    email = body.email.strip().lower()
+    ip = request.client.host if request.client else "unknown"
+    wait = login_limiter.retry_after(email, ip)
+    if wait is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, "too many login attempts", headers={"Retry-After": str(wait)}
+        )
+    user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    # Always run one hash, off the event loop, so response time doesn't reveal unknown emails.
+    password_hash = user.password_hash if user is not None else DUMMY_HASH
+    ok = await run_in_threadpool(verify_password, body.password, password_hash)
+    if user is None or not user.is_active or not ok:
+        login_limiter.record_failure(email, ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, BAD_LOGIN)
-    return create_tokens(user.id)
+    return create_tokens(user.id, user.token_version)
 
 
 @router.post("/auth/refresh", response_model=TokenPair)
 async def refresh(body: RefreshIn, session: SessionDep) -> TokenPair:
     try:
-        user_id = decode_token(body.refresh_token, "refresh")
+        user_id, version = decode_token(body.refresh_token, "refresh")
     except InvalidToken:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid refresh token") from None
     user = await session.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.token_version != version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid refresh token")
-    return create_tokens(user.id)
+    return create_tokens(user.id, user.token_version)
 
 
 @router.get("/auth/me", response_model=UserOut)
@@ -93,7 +114,7 @@ async def create_user(body: UserCreate, admin: AdminUser, session: SessionDep) -
         email=email,
         name=body.name.strip(),
         role=body.role,
-        password_hash=hash_password(body.password),
+        password_hash=await run_in_threadpool(hash_password, body.password),
     )
     session.add(user)
     try:
@@ -119,12 +140,18 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, admin: AdminUser, se
     if user is None or user.company_id != admin.company_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
     changes = body.model_dump(exclude_unset=True)
+    revoke = False
     if "password" in changes:
-        user.password_hash = hash_password(changes.pop("password"))
+        user.password_hash = await run_in_threadpool(hash_password, changes.pop("password"))
         changes["password"] = "changed"
+        revoke = True
     for field in ("name", "role", "is_active"):
         if field in changes:
+            if field != "name" and getattr(user, field) != changes[field]:
+                revoke = True
             setattr(user, field, changes[field])
+    if revoke:  # log out every existing session of this user
+        user.token_version += 1
     await log_activity(
         session,
         company_id=admin.company_id,

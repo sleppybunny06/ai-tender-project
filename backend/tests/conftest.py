@@ -89,7 +89,7 @@ def auth_headers():
     from app.auth.security import create_tokens
 
     def _headers(user) -> dict[str, str]:
-        return {"Authorization": f"Bearer {create_tokens(user.id).access_token}"}
+        return {"Authorization": f"Bearer {create_tokens(user.id, user.token_version).access_token}"}
 
     return _headers
 
@@ -107,3 +107,12 @@ async def client(session):
     app.dependency_overrides[get_session] = _override
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_limiter():
+    from app.auth.ratelimit import login_limiter
+
+    login_limiter.reset()
+    yield
+    login_limiter.reset()

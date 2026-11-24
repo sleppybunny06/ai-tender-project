@@ -36,20 +36,32 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def _encode(user_id: uuid.UUID, token_type: str, ttl: timedelta) -> str:
+# A valid hash of a random password, checked for unknown emails so login timing doesn't reveal them.
+DUMMY_HASH = _hasher.hash(uuid.uuid4().hex)
+
+
+def _encode(user_id: uuid.UUID, version: int, token_type: str, ttl: timedelta) -> str:
     now = datetime.now(UTC)
-    claims = {"sub": str(user_id), "type": token_type, "iat": now, "exp": now + ttl, "jti": uuid.uuid4().hex}
+    claims = {
+        "sub": str(user_id),
+        "ver": version,
+        "type": token_type,
+        "iat": now,
+        "exp": now + ttl,
+        "jti": uuid.uuid4().hex,
+    }
     return jwt.encode(claims, get_settings().jwt_secret, algorithm=ALGORITHM)
 
 
-def create_tokens(user_id: uuid.UUID) -> TokenPair:
+def create_tokens(user_id: uuid.UUID, token_version: int = 0) -> TokenPair:
     return TokenPair(
-        access_token=_encode(user_id, "access", ACCESS_TTL),
-        refresh_token=_encode(user_id, "refresh", REFRESH_TTL),
+        access_token=_encode(user_id, token_version, "access", ACCESS_TTL),
+        refresh_token=_encode(user_id, token_version, "refresh", REFRESH_TTL),
     )
 
 
-def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> uuid.UUID:
+def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> tuple[uuid.UUID, int]:
+    """Returns (user id, token version). The caller must compare the version with the user's."""
     try:
         claims = jwt.decode(token, get_settings().jwt_secret, algorithms=[ALGORITHM])
     except jwt.PyJWTError as exc:
@@ -57,6 +69,6 @@ def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> uui
     if claims.get("type") != expected_type:
         raise InvalidToken("wrong token type")
     try:
-        return uuid.UUID(claims["sub"])
-    except (KeyError, ValueError) as exc:
+        return uuid.UUID(claims["sub"]), int(claims.get("ver", 0))
+    except (KeyError, ValueError, TypeError) as exc:
         raise InvalidToken("bad subject") from exc

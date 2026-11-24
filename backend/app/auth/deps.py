@@ -26,11 +26,11 @@ async def current_user(
     if creds is None:
         raise _unauthorized()
     try:
-        user_id = decode_token(creds.credentials, "access")
+        user_id, version = decode_token(creds.credentials, "access")
     except InvalidToken:
         raise _unauthorized("invalid token") from None
     user = await session.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.token_version != version:
         raise _unauthorized("invalid token")
     return user
 
