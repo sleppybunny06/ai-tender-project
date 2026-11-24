@@ -95,6 +95,17 @@ describe("CrawlRuns", () => {
     expect(await screen.findByText("No crawls have run yet. Press Run now to start one.")).toBeInTheDocument();
   });
 
+  it("keeps polling after run now until the new runs appear", async () => {
+    runs = [];
+    server.use(http.post(backend("crawl-runs"), () => HttpResponse.json({ job_ids: ["j1"], skipped: [] }, { status: 202 })));
+    renderWithSWR(<CrawlRuns pollMs={50} />);
+    await screen.findByText("No crawls have run yet. Press Run now to start one.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Run now" }));
+    // The job starts a moment later on the server; no further clicks or reloads.
+    runs = [run("r9", "gem", "running", "2026-11-24T10:30:00Z")];
+    expect(await screen.findByTestId("run-r9", {}, { timeout: 2000 })).toBeInTheDocument();
+  });
+
   it("refreshes after run now", async () => {
     let gets = 0;
     server.use(

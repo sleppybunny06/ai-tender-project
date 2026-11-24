@@ -20,9 +20,14 @@ function duration(run: CrawlRun): string {
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
 }
 
-export function CrawlRuns() {
+const WATCH_AFTER_RUN_NOW_MS = 120_000;
+
+/** pollMs: refresh rate right after "Run now" (the queued jobs appear a few seconds later). */
+export function CrawlRuns({ pollMs = 5_000 }: { pollMs?: number }) {
+  const [watchUntil, setWatchUntil] = useState(0);
   const { data, error, mutate } = useSWR<CrawlRun[], ApiError>("crawl-runs?limit=50", fetcher, {
-    refreshInterval: (latest) => (latest?.some((r) => r.status === "running") ? 15_000 : 0),
+    refreshInterval: (latest) =>
+      Date.now() < watchUntil ? pollMs : latest?.some((r) => r.status === "running") ? 15_000 : 0,
   });
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
@@ -41,6 +46,7 @@ export function CrawlRuns() {
       if (started.length && res.job_ids.length) parts.push(`Started: ${started.map(portal).join(", ")}.`);
       if (res.skipped.length) parts.push(`Already running: ${res.skipped.map(portal).join(", ")}.`);
       setMessage(parts.join(" "));
+      setWatchUntil(Date.now() + WATCH_AFTER_RUN_NOW_MS);
       await mutate();
     } catch (e) {
       setRunError((e as ApiError).detail);

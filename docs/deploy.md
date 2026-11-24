@@ -142,3 +142,46 @@ Windows PC in India instead:
    `C:\TenderRunner\.venv\Scripts\python.exe`, arguments
    `-m sources.runner_cli --api https://<your-backend> --sources cppp jharkhand`, start in
    `C:\TenderRunner`, and set `RUNNER_TOKEN` as a user environment variable.
+
+## Deploy the frontend (Cloudflare)
+
+The web app in `frontend/` runs as a Cloudflare Worker. Cloudflare's free plan allows
+commercial use.
+
+1. Create a Cloudflare account. In PowerShell, from `frontend/`:
+   ```powershell
+   npm install
+   npx wrangler login
+   ```
+2. Point it at the backend. This value is server-side only and never reaches the browser:
+   ```powershell
+   npx wrangler secret put BACKEND_URL
+   ```
+   Enter the backend URL, e.g. `https://tender-api.onrender.com`.
+3. Deploy:
+   ```powershell
+   npm run deploy
+   ```
+   Wrangler prints the Worker URL (`https://tender-app.<account>.workers.dev`). Add a custom
+   domain in the Cloudflare dashboard if you want one.
+4. **CORS:** not needed for the web app. The browser only talks to the Worker, and the
+   Worker calls the backend server-to-server. Add the Worker's origin to the backend's
+   `CORS_ORIGINS` only when something in the browser calls the backend directly; the
+   Chrome extension (plan 4) will.
+
+### Automatic deploys from GitHub (optional)
+
+Cloudflare dashboard → Workers & Pages → `tender-app` → Settings → Builds → connect the
+GitHub repo:
+
+- Root directory: `frontend`
+- Build command: `npx opennextjs-cloudflare build`
+- Deploy command: `npx opennextjs-cloudflare deploy`
+- Add `BACKEND_URL` as a build variable or secret.
+
+### Check it
+
+Open the Worker URL. You should be redirected to `/login`. Sign in with the admin created in
+"First admin user". The Tenders, Watch list, Crawl status and (for admins) Users pages should
+all load. If the backend is asleep, the first page may show "The server is waking up or
+unreachable" for up to a minute; press Retry.
