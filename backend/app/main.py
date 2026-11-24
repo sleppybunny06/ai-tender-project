@@ -1,13 +1,30 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.auth.routes import router as auth_router
+from app.config import get_settings
 from app.diag.routes import router as diag_router
+from app.jobs.routes import router as jobs_router
 from app.tenders.routes import router as tenders_router
 from app.watchlist.routes import router as watchlist_router
 
 
 def create_app(start_jobs: bool = True) -> FastAPI:
-    app = FastAPI(title="Tender API")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        runner = None
+        if start_jobs and get_settings().database_url:
+            from app.db import get_sessionmaker
+            from app.jobs.runner import JobRunner
+
+            runner = JobRunner(get_sessionmaker())
+            runner.start()
+        yield
+        if runner is not None:
+            await runner.stop()
+
+    app = FastAPI(title="Tender API", lifespan=lifespan)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -17,6 +34,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     app.include_router(diag_router)
     app.include_router(tenders_router)
     app.include_router(watchlist_router)
+    app.include_router(jobs_router)
     return app
 
 

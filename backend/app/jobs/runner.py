@@ -1,0 +1,94 @@
+"""In-process job runner. Free hosting has no separate worker, so jobs run inside the web process."""
+
+import asyncio
+import contextlib
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.jobs.crawl import JOB_KIND_CRAWL, run_crawl
+from app.jobs.queue import claim_next, fail, finish
+
+log = logging.getLogger(__name__)
+KEEP_AWAKE_SECONDS = 300
+
+
+async def _crawl_handler(session: AsyncSession, payload: dict) -> None:
+    await run_crawl(session, uuid.UUID(payload["company_id"]), payload["source"])
+
+
+HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {JOB_KIND_CRAWL: _crawl_handler}
+
+
+class JobRunner:
+    def __init__(self, sessionmaker):
+        self.sessionmaker = sessionmaker
+        self._task: asyncio.Task | None = None
+        self._stopping = asyncio.Event()
+
+    async def _keep_awake(self) -> None:
+        """Free hosts sleep after idle minutes; ping our own health URL while a job runs."""
+        url = get_settings().public_base_url
+        if not url:
+            return
+        async with httpx.AsyncClient(timeout=10) as client:
+            while True:
+                await asyncio.sleep(KEEP_AWAKE_SECONDS)
+                with contextlib.suppress(httpx.HTTPError):
+                    await client.get(f"{url.rstrip('/')}/health")
+
+    async def run_once(self) -> bool:
+        """Claim and run one job. Returns False when there was nothing to do."""
+        async with self.sessionmaker() as session:
+            job = await claim_next(session)
+            if job is None:
+                await session.commit()
+                return False
+            await session.commit()
+            job_id = job.id
+            handler = HANDLERS.get(job.kind)
+            pinger = asyncio.create_task(self._keep_awake())
+            try:
+                if handler is None:
+                    raise ValueError(f"unknown job kind {job.kind!r}")
+                await handler(session, dict(job.payload))
+            except Exception as exc:
+                log.exception("job %s failed", job_id)
+                await session.rollback()
+                job = await session.merge(job)
+                await fail(session, job, f"{type(exc).__name__}: {exc}")
+            else:
+                job = await session.merge(job)
+                await finish(session, job)
+            finally:
+                pinger.cancel()
+            await session.commit()
+            return True
+
+    async def _loop(self) -> None:
+        poll = get_settings().job_poll_seconds
+        while not self._stopping.is_set():
+            try:
+                worked = await self.run_once()
+            except Exception:
+                log.exception("job runner iteration failed")
+                worked = False
+            if not worked:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), timeout=poll)
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        self._stopping.set()
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
