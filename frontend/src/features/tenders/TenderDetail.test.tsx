@@ -1,0 +1,85 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it, vi } from "vitest";
+import { tender } from "@/test/fixtures";
+import { server } from "@/test/msw";
+import { backend, renderWithSWR } from "@/test/render";
+import { TenderDetail } from "./TenderDetail";
+
+vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
+
+const serve = (t: ReturnType<typeof tender>) => server.use(http.get(backend(`tenders/${t.id}`), () => HttpResponse.json(t)));
+
+const fact = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling;
+
+describe("TenderDetail", () => {
+  it("detail_shows_facts_and_dashes", async () => {
+    serve(tender({ ministry: null, emd_exempt: false }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByRole("heading", { name: /Renovation of Boundary Wall/ })).toBeInTheDocument();
+    expect(fact("Value")).toHaveTextContent("₹97,54,441");
+    expect(fact("EMD")).toHaveTextContent("₹1,95,100");
+    expect(fact("Tender fee")).toHaveTextContent("₹10,000");
+    expect(fact("Tender ID")).toHaveTextContent("2026_BCD_121399_1");
+    expect(fact("Ministry")).toHaveTextContent("—");
+    expect(fact("Bid validity")).toHaveTextContent("30 days");
+    expect(screen.getByText("Tendernotice_1.pdf")).toBeInTheDocument();
+    expect(screen.getByText("BOQ_164278.xls")).toBeInTheDocument();
+  });
+
+  it("shows EMD exempt", async () => {
+    serve(tender({ emd_exempt: true }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    await screen.findByRole("heading", { name: /Renovation/ });
+    expect(fact("EMD")).toHaveTextContent("exempt");
+  });
+
+  it("no documents listed message", async () => {
+    serve(tender({ expected_documents: [] }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByText("No documents listed yet")).toBeInTheDocument();
+  });
+
+  it("detail_corrigendum_notice", async () => {
+    serve(tender({ documents_changed: true, status: "shortlisted" }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByText("New documents were published for this tender (corrigendum).")).toBeInTheDocument();
+  });
+
+  it("detail_portal_link_safe", async () => {
+    serve(tender());
+    renderWithSWR(<TenderDetail id="t1" />);
+    const link = await screen.findByRole("link", { name: /Open on portal/ });
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("hides portal link when there is none", async () => {
+    serve(tender({ portal_url: null }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    await screen.findByRole("heading", { name: /Renovation/ });
+    expect(screen.queryByRole("link", { name: /Open on portal/ })).not.toBeInTheDocument();
+  });
+
+  it("detail_status_change_patches", async () => {
+    let body: unknown;
+    serve(tender());
+    server.use(
+      http.patch(backend("tenders/t1/status"), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(tender({ status: "analysed" }));
+      }),
+    );
+    renderWithSWR(<TenderDetail id="t1" />);
+    await userEvent.setup().selectOptions(await screen.findByLabelText("Status"), "analysed");
+    await waitFor(() => expect(body).toEqual({ status: "analysed" }));
+  });
+
+  it("detail_404_message", async () => {
+    server.use(http.get(backend("tenders/nope"), () => HttpResponse.json({ detail: "tender not found" }, { status: 404 })));
+    renderWithSWR(<TenderDetail id="nope" />);
+    expect(await screen.findByText("Tender not found.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to tenders" })).toHaveAttribute("href", "/tenders");
+  });
+});
