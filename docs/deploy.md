@@ -46,4 +46,31 @@ instead (see "Local runner").
 | Date | Host / region | gem | gem_data | cppp | jharkhand |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-24 | Dev PC in India (baseline, Docker) | ✅ | ✅ | ✅ | ✅ |
+
 | | Render / Railway (Singapore) — to fill in after first deploy | | | | |
+
+## Local runner (fallback for portals that refuse the host)
+
+If `/diag/portals` shows a portal failing from Render/Railway, crawl that portal from a
+Windows PC in India instead:
+
+1. On the backend, set `CRAWL_MODE_<PORTAL>=runner` for each failing portal
+   (`CRAWL_MODE_GEM`, `CRAWL_MODE_CPPP`, `CRAWL_MODE_JHARKHAND`). The hosted crawl then
+   skips it and the status screen shows "handled by local runner".
+2. On the PC: install Python 3.11+, copy the repo's `backend/sources/` folder and
+   `backend/requirements-runner.txt` into e.g. `C:\TenderRunner\`, then:
+
+   ```powershell
+   cd C:\TenderRunner
+   python -m venv .venv
+   .\.venv\Scripts\pip install -r requirements-runner.txt
+   $env:RUNNER_TOKEN = "<the backend's RUNNER_TOKEN>"
+   .\.venv\Scripts\python -m sources.runner_cli --api https://<your-backend> --sources cppp jharkhand
+   ```
+
+   It prints one line per portal and exits with code 0 on success, 1 if any portal failed.
+   Failures are also reported to the backend and appear on the status screen.
+3. Schedule it with Task Scheduler at 07:00 and 16:00: action
+   `C:\TenderRunner\.venv\Scripts\python.exe`, arguments
+   `-m sources.runner_cli --api https://<your-backend> --sources cppp jharkhand`, start in
+   `C:\TenderRunner`, and set `RUNNER_TOKEN` as a user environment variable.

@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -7,9 +8,19 @@ from sqlalchemy import select
 
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep, require_header_token
-from app.models import Company, CrawlRun
+from app.models import Company, CrawlRun, Tender
 from app.tenders import service
-from app.tenders.schemas import IngestIn, ManualTenderIn, StatusChange, TenderFilters, TenderOut, TenderPage, UpsertResult
+from app.tenders.schemas import (
+    CrawlSource,
+    IngestIn,
+    ManualTenderIn,
+    StatusChange,
+    TenderFilters,
+    TenderOut,
+    TenderPage,
+    UpsertResult,
+)
+from app.watchlist.routes import load_watchlist
 
 router = APIRouter(tags=["tenders"])
 runner_auth = Depends(require_header_token("X-Runner-Token", "runner_token"))
@@ -79,7 +90,8 @@ async def ingest(body: IngestIn, session: SessionDep) -> UpsertResult:
             source=body.source,
             mode="runner",
             finished_at=datetime.now(UTC),
-            status="succeeded",
+            status="failed" if body.error else "succeeded",
+            error=body.error,
             found=len(body.records),
             created=result.created,
             updated=result.updated,
@@ -88,3 +100,17 @@ async def ingest(body: IngestIn, session: SessionDep) -> UpsertResult:
     )
     await session.commit()
     return result
+
+
+@router.get("/ingest/known-refs", dependencies=[runner_auth])
+async def known_refs(portal: CrawlSource, session: SessionDep) -> dict[str, datetime | None]:
+    company_id = await _company_id(session)
+    rows = await session.execute(
+        select(Tender.portal_ref, Tender.closing_at).where(Tender.company_id == company_id, Tender.portal == portal)
+    )
+    return {ref: closing for ref, closing in rows.all()}
+
+
+@router.get("/ingest/watchlist", dependencies=[runner_auth])
+async def ingest_watchlist(session: SessionDep) -> dict:
+    return asdict(await load_watchlist(session, await _company_id(session)))
