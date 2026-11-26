@@ -33,10 +33,19 @@ DEFAULT_KEYWORDS = [
 ]
 
 
+_SEPARATORS = re.compile(r"[\s\-]+")
+
+
+def _normalise(text: str) -> str:
+    """Lower-case, and treat hyphens and runs of spaces alike ("multi-function" == "multi function")."""
+    return _SEPARATORS.sub(" ", text.lower()).strip()
+
+
 @lru_cache(maxsize=4096)
 def _pattern(keyword: str) -> re.Pattern:
-    word = re.escape(keyword.strip().lower())
-    if len(keyword.strip()) <= SHORT_KEYWORD:
+    normalised = _normalise(keyword)
+    word = re.escape(normalised)
+    if len(normalised) <= SHORT_KEYWORD:
         return re.compile(rf"(?<![a-z0-9]){word}(?![a-z0-9])")
     return re.compile(word)
 
@@ -44,5 +53,5 @@ def _pattern(keyword: str) -> re.Pattern:
 def matches_any(text: str | None, keywords: list[str]) -> bool:
     if not text or not keywords:
         return False
-    lowered = text.lower()
-    return any(k.strip() and _pattern(k).search(lowered) for k in keywords)
+    normalised = _normalise(text)
+    return any(k.strip() and _pattern(k).search(normalised) for k in keywords)

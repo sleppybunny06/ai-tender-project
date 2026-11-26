@@ -275,11 +275,63 @@ async def test_gem_rechecked_bid_kept_even_without_keyword_in_title():
 async def test_gem_all_keywords_empty_warns():
     with respx.mock(assert_all_called=False) as router:
         router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
-        router.post(GEM_DATA).respond(404)
+        router.post(GEM_DATA).mock(side_effect=lambda req: httpx.Response(404) if _page_of(req)[0] == "a" else httpx.Response(200, json=_resp([])))
         async with httpx.AsyncClient() as client:
             result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["a", "b"]), {})
     assert result.records == []
-    assert result.warnings == ["GeM: no open bids matched any keyword (if this persists, check that the GeM site hasn't changed)"]
+    assert result.warnings == ["GeM: no open bids matched any keyword"]
+
+
+async def test_gem_every_search_404_is_fatal():
+    # A real search answers 404 only when nothing matches; every search 404-ing means the endpoint moved.
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).respond(404)
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(SourceError, match="not found"):
+                await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["a", "b"]), {})
+
+
+async def test_gem_results_dropped_by_title_filter_say_so():
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=lambda req: httpx.Response(200, json=_resp([_doc(1, "Office Chair")] if _page_of(req)[1] == 1 else [])))
+        async with httpx.AsyncClient() as client:
+            result = await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["desktop"]), {})
+    assert result.records == []
+    assert result.warnings == ["GeM: 1 bid found, but none had a keyword in its item title"]
+
+
+async def test_gem_stops_paging_once_it_reaches_known_bids_even_with_filtered_ones():
+    pages = []
+
+    def data(request):
+        _, page = _page_of(request)
+        pages.append(page)
+        return httpx.Response(200, json=_resp([_doc(1, "Desktop Computer"), _doc(2, "Office Chair")]))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            await GemFetcher(client, delay=0).fetch(WatchSpec(keywords=["desktop"]), {"GEM/2026/B/1": None})
+    assert pages == [1]
+
+
+async def test_gem_stops_after_two_pages_with_nothing_new_to_keep():
+    pages = []
+
+    def data(request):
+        _, page = _page_of(request)
+        pages.append(page)
+        return httpx.Response(200, json=_resp([_doc(100 + page, "Office Chair")]))
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(GEM_PAGE).respond(200, text=PAGE_HTML)
+        router.post(GEM_DATA).mock(side_effect=data)
+        async with httpx.AsyncClient() as client:
+            await GemFetcher(client, delay=0, max_pages=20).fetch(WatchSpec(keywords=["desktop"]), {})
+    assert pages == [1, 2]
 
 
 async def test_gem_keyword_search_error_is_warning_and_others_continue():

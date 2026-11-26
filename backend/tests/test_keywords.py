@@ -32,6 +32,12 @@ def test_short_keywords_match_whole_words_only():
     assert matches_any("Bulk SMS service", ["SMS"])
 
 
+def test_hyphens_and_spaces_are_interchangeable():
+    assert matches_any("Multi Function Printer A4", ["multi-function"])
+    assert matches_any("Multi-function printer", ["multi function"])
+    assert matches_any("Semi  skilled manpower", ["semi-skilled"])
+
+
 def test_empty_keywords_match_nothing():
     assert not matches_any("anything", [])
     assert not matches_any("", ["software"])
