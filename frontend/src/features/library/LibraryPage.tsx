@@ -2,7 +2,23 @@
 
 import { type FormEvent, useId, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { Badge, Button, Card, ErrorPanel, Field, Input, Select } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorPanel,
+  Field,
+  Input,
+  SectionTitle,
+  Select,
+  TableShell,
+  Textarea,
+  cx,
+  fileInputClass,
+  smallLabelClass,
+  tableClass,
+} from "@/components/ui";
 import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
 import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatDate, formatIst } from "@/lib/format";
@@ -77,112 +93,116 @@ export function LibraryPage() {
   const typeList = types ?? [];
 
   return (
-    <div className="space-y-4">
-      <StorageMeter />
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
+        <label htmlFor={filterId} className="block">
+          <span className={smallLabelClass}>Filter by type</span>
+          <Select id={filterId} className="min-w-52" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="">All types</option>
+            {typeList.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <StorageMeter />
+      </div>
 
-      <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-slate-900">Documents</h2>
-          <label htmlFor={filterId} className="flex items-center gap-2 text-sm text-slate-600">
-            Filter by type
-            <Select id={filterId} value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="">All types</option>
-              {typeList.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
-        {actionError && <ErrorPanel message={actionError} />}
-        {error ? (
-          <ErrorPanel message={error.detail} onRetry={() => mutate()} />
-        ) : !data ? (
-          <p className="text-sm text-slate-500">Loading documents…</p>
-        ) : data.length === 0 ? (
-          <p className="text-sm text-slate-500">{filter ? "No documents of this type." : "No documents yet."}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">Company documents</caption>
-              <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="py-2 pr-3 font-medium">Type</th>
-                  <th className="py-2 pr-3 font-medium">Title</th>
-                  <th className="py-2 pr-3 font-medium">Year</th>
-                  <th className="py-2 pr-3 font-medium">Valid until</th>
-                  <th className="py-2 pr-3 font-medium">Size</th>
-                  <th className="py-2 pr-3 font-medium">Added</th>
-                  <th className="py-2 font-medium">
-                    <span className="sr-only">Actions</span>
-                  </th>
+      {actionError && <ErrorPanel message={actionError} />}
+      {error ? (
+        <ErrorPanel message={error.detail} onRetry={() => mutate()} />
+      ) : !data ? (
+        <p className="text-[13.5px] text-ink-2">Loading documents…</p>
+      ) : data.length === 0 ? (
+        <Card>
+          <EmptyState>{filter ? "No documents of this type." : "No documents yet."}</EmptyState>
+        </Card>
+      ) : (
+        <TableShell>
+          <table className={tableClass.table}>
+            <caption className="sr-only">Company documents</caption>
+            <thead className={tableClass.thead}>
+              <tr>
+                <th className={tableClass.th}>Type</th>
+                <th className={tableClass.th}>Title</th>
+                <th className={tableClass.th}>Year</th>
+                <th className={tableClass.th}>Valid until</th>
+                <th className={tableClass.th}>Size</th>
+                <th className={cx(tableClass.th, "hidden xl:table-cell")}>Added</th>
+                <th className={tableClass.th}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className={tableClass.tbody}>
+              {data.map((d) => (
+                <tr key={d.id} className={cx(tableClass.tr, "align-top")}>
+                  <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{d.doc_type}</td>
+                  <td className={cx(tableClass.td, "min-w-[14rem]")}>
+                    <div className="font-medium tracking-[-0.01em] text-ink">{d.title}</div>
+                    {d.notes && <div className="mt-1 text-[12.5px] text-ink-2">{d.notes}</div>}
+                  </td>
+                  <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{d.year ?? DASH}</td>
+                  <td className={tableClass.td}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="whitespace-nowrap text-ink-2">{formatDate(d.valid_until)}</span>
+                      {d.expired && <Badge tone="red">Expired</Badge>}
+                      {d.expires_soon && <Badge tone="amber">Expires soon</Badge>}
+                    </div>
+                  </td>
+                  <td className={cx(tableClass.td, "whitespace-nowrap tabular-nums text-ink-2")}>{formatBytes(d.size)}</td>
+                  <td className={cx(tableClass.td, "hidden whitespace-nowrap text-ink-2 xl:table-cell")}>{formatIst(d.created_at)}</td>
+                  <td className={cx(tableClass.td, "py-2.5")}>
+                    <div className="flex justify-end gap-1.5">
+                      <Button variant="secondary" size="sm" aria-label={`Download ${d.title}`} onClick={() => download(d)}>
+                        Download
+                      </Button>
+                      <Button variant="ghost" size="sm" aria-label={`Edit ${d.title}`} onClick={() => setEditing(d)}>
+                        Edit
+                      </Button>
+                      <Button variant="ghost" size="sm" className="hover:bg-red-50 hover:text-bad" aria-label={`Remove ${d.title}`} onClick={() => remove(d)}>
+                        Remove
+                      </Button>
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.map((d) => (
-                  <tr key={d.id} className="align-top">
-                    <td className="py-2 pr-3 text-slate-700">{d.doc_type}</td>
-                    <td className="py-2 pr-3">
-                      <div className="font-medium text-slate-900">{d.title}</div>
-                      {d.notes && <div className="text-xs text-slate-500">{d.notes}</div>}
-                    </td>
-                    <td className="py-2 pr-3 text-slate-700">{d.year ?? DASH}</td>
-                    <td className="py-2 pr-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-slate-700">{formatDate(d.valid_until)}</span>
-                        {d.expired && <Badge tone="red">Expired</Badge>}
-                        {d.expires_soon && <Badge tone="amber">Expires soon</Badge>}
-                      </div>
-                    </td>
-                    <td className="py-2 pr-3 whitespace-nowrap text-slate-700">{formatBytes(d.size)}</td>
-                    <td className="py-2 pr-3 whitespace-nowrap text-slate-700">{formatIst(d.created_at)}</td>
-                    <td className="py-2">
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button variant="secondary" aria-label={`Download ${d.title}`} onClick={() => download(d)}>
-                          Download
-                        </Button>
-                        <Button variant="secondary" aria-label={`Edit ${d.title}`} onClick={() => setEditing(d)}>
-                          Edit
-                        </Button>
-                        <Button variant="danger" aria-label={`Remove ${d.title}`} onClick={() => remove(d)}>
-                          Remove
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+              ))}
+            </tbody>
+          </table>
+        </TableShell>
+      )}
 
       {editing && (
-        <Card>
-          <DocumentForm
-            key={editing.id}
-            name={`Edit ${editing.title}`}
-            types={typeList}
-            initial={editing}
-            submitLabel="Save changes"
-            onSubmit={(values) => save(editing, values)}
-            onCancel={() => setEditing(null)}
-          />
+        <Card className="sm:p-7">
+          <SectionTitle title={`Edit ${editing.title}`} />
+          <div className="mt-6">
+            <DocumentForm
+              key={editing.id}
+              name={`Edit ${editing.title}`}
+              types={typeList}
+              initial={editing}
+              submitLabel="Save changes"
+              onSubmit={(values) => save(editing, values)}
+              onCancel={() => setEditing(null)}
+            />
+          </div>
         </Card>
       )}
 
-      <Card>
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">Add a document</h2>
-        {notice && <p className="mb-3 text-sm text-green-700">{notice}</p>}
-        <DocumentForm
-          name="Add a document"
-          types={typeList}
-          withFile
-          submitLabel="Add document"
-          onSubmit={(values, file) => add(values, file!)}
-          onStart={() => setNotice(null)}
-        />
+      <Card className="sm:p-7">
+        <SectionTitle title="Add a document" description="Upload it once here and reuse it in every bid that asks for it." />
+        {notice && <p className="mt-4 text-[13px] text-ok">{notice}</p>}
+        <div className="mt-6">
+          <DocumentForm
+            name="Add a document"
+            types={typeList}
+            withFile
+            submitLabel="Add document"
+            onSubmit={(values, file) => add(values, file!)}
+            onStart={() => setNotice(null)}
+          />
+        </div>
       </Card>
     </div>
   );
@@ -248,7 +268,7 @@ function DocumentForm(props: {
   }
 
   return (
-    <form aria-label={props.name} onSubmit={submit} noValidate className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <form aria-label={props.name} onSubmit={submit} noValidate className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
       {props.withFile && (
         <Field label="File" htmlFor={`${id}-file`} hint="One document at a time, up to 25 MB.">
           <input
@@ -257,7 +277,7 @@ function DocumentForm(props: {
             type="file"
             accept={LIBRARY_ACCEPT}
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium"
+            className={fileInputClass}
           />
         </Field>
       )}
@@ -289,23 +309,17 @@ function DocumentForm(props: {
       <Field label="Valid until" htmlFor={`${id}-until`}>
         <Input id={`${id}-until`} type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
       </Field>
-      <div className="sm:col-span-2">
+      <div className="sm:col-span-full">
         <Field label="Notes" htmlFor={`${id}-notes`}>
-          <textarea
-            id={`${id}-notes`}
-            value={notes}
-            rows={2}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
-          />
+          <Textarea id={`${id}-notes`} value={notes} rows={2} onChange={(e) => setNotes(e.target.value)} />
         </Field>
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-700 sm:col-span-2">
+        <p role="alert" className="text-[13px] text-red-700 sm:col-span-full">
           {error}
         </p>
       )}
-      <div className="flex gap-2 sm:col-span-2">
+      <div className="flex gap-2 border-t border-line-soft pt-5 sm:col-span-full">
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : props.submitLabel}
         </Button>

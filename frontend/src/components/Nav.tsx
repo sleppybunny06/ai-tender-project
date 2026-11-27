@@ -42,14 +42,14 @@ export function Nav() {
         scrolled ? "border-line" : "border-transparent",
       )}
     >
-      {/* One nav for every width: centred on large screens, its own scrolling row below that. */}
-      <div className="grid grid-cols-[1fr_auto] items-center px-6 lg:h-[72px] lg:grid-cols-[1fr_auto_1fr] lg:px-8">
-        <div className="flex h-16 items-center lg:h-auto">
+      {/* One nav for every width: centred on wide screens, its own scrolling row below that. */}
+      <div className="grid grid-cols-[1fr_auto] items-center px-6 lg:px-8 xl:h-[72px] xl:grid-cols-[1fr_auto_1fr]">
+        <div className="flex h-16 items-center xl:h-auto">
           <Logo href="/tenders" />
         </div>
         <nav
           aria-label="Main"
-          className="no-scrollbar col-span-2 row-start-2 -mx-6 flex gap-7 overflow-x-auto border-t border-line-soft px-6 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:mx-0 lg:gap-8 lg:overflow-visible lg:border-0 lg:px-0"
+          className="no-scrollbar col-span-2 row-start-2 -mx-6 flex gap-7 overflow-x-auto border-t border-line-soft px-6 lg:-mx-8 lg:px-8 xl:col-span-1 xl:col-start-2 xl:row-start-1 xl:mx-0 xl:overflow-visible xl:border-0 xl:px-0"
         >
           {links.map((l) => {
             const active = l.href === "/tenders" ? pathname === "/tenders" || /^\/tenders\/(?!new)/.test(pathname) : pathname.startsWith(l.href);
@@ -74,7 +74,7 @@ export function Nav() {
             );
           })}
         </nav>
-        <div className="col-start-2 row-start-1 flex items-center justify-end gap-4 lg:col-start-3">
+        <div className="col-start-2 row-start-1 flex items-center justify-end gap-4 xl:col-start-3">
           {me && <span className="hidden max-w-[12rem] truncate text-[13.5px] text-ink-2 sm:inline">{me.name}</span>}
           <Button variant="secondary" onClick={signOut}>
             Sign out

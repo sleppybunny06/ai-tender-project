@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
 // Small Tailwind building blocks shared by every screen. Tokens (canvas, ink, line…) live in globals.css.
 
@@ -48,6 +48,14 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
 export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return <select {...props} className={cx("select-chevron cursor-pointer", control, "pr-9", className)} />;
 }
+
+export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea {...props} className={cx("w-full", control, "h-auto py-2 leading-relaxed", className)} />;
+}
+
+/** Native file input whose button matches our secondary buttons. */
+export const fileInputClass =
+  "block w-full text-[13px] text-ink-2 file:mr-3 file:h-9 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-line file:bg-surface file:px-4 file:text-[13px] file:font-medium file:text-ink file:transition-colors hover:file:bg-subtle";
 
 export const labelClass = "block text-[13px] font-medium tracking-[-0.01em] text-ink";
 export const smallLabelClass = "mb-1.5 block text-[12px] font-medium text-ink-2";
@@ -130,11 +138,17 @@ export function ErrorPanel({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
-/** A quiet heads-up that isn't an error (corrigendum published, empty watch list…). */
-export function Notice({ children }: { children: ReactNode }) {
+const noticeTones = {
+  warn: { box: "border-amber-200 bg-amber-50/70 text-amber-900", icon: "text-warn" },
+  info: { box: "border-indigo-100 bg-indigo-50/60 text-indigo-950", icon: "text-accent" },
+};
+
+/** A quiet heads-up that isn't an error (corrigendum published, empty watch list, a tip…). */
+export function Notice({ children, tone = "warn" }: { children: ReactNode; tone?: keyof typeof noticeTones }) {
+  const t = noticeTones[tone];
   return (
-    <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13.5px] text-amber-900">
-      <AlertIcon className="mt-0.5 text-warn" />
+    <div className={cx("flex items-start gap-2.5 rounded-xl border px-4 py-3 text-[13.5px] leading-relaxed", t.box)}>
+      <AlertIcon className={cx("mt-0.5", t.icon)} />
       <span>{children}</span>
     </div>
   );
