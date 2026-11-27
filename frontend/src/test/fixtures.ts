@@ -1,4 +1,16 @@
-import type { Analysis, CompanyProfile, ExtractedItem, FileReading, LibraryDocument, Reading, Tender, TenderFile, TenderFiles } from "@/lib/types";
+import type {
+  Analysis,
+  Checklist,
+  ChecklistEntry,
+  CompanyProfile,
+  ExtractedItem,
+  FileReading,
+  LibraryDocument,
+  Reading,
+  Tender,
+  TenderFile,
+  TenderFiles,
+} from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -155,4 +167,23 @@ export function extractedItem(overrides: Partial<ExtractedItem> = {}): Extracted
 
 export function reading(overrides: Partial<Reading> = {}): Reading {
   return { analysis: analysis(), files: [fileReading()], items: [], ...overrides };
+}
+
+export function checklistEntry(overrides: Partial<ChecklistEntry> = {}): ChecklistEntry {
+  return {
+    item: extractedItem({ id: "r1", kind: "required_document", text: "Scanned copy of GST registration certificate.", doc_type: "GST certificate" }),
+    status: "present",
+    document: { id: "d1", title: "GST registration", doc_type: "GST certificate", valid_until: "2031-03-31", stored_file_id: "s9" },
+    match: "type",
+    warnings: [],
+    ...overrides,
+  };
+}
+
+export function checklist(entries: ChecklistEntry[]): Checklist {
+  const count = (status: ChecklistEntry["status"]) => entries.filter((e) => e.status === status).length;
+  return {
+    entries,
+    counts: { present: count("present"), missing: count("missing"), not_applicable: count("not_applicable"), will_arrange: count("will_arrange") },
+  };
 }

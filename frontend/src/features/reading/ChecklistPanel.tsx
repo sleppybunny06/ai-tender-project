@@ -1,0 +1,167 @@
+"use client";
+
+import { type FormEvent, useId, useState } from "react";
+import useSWR from "swr";
+import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, Select } from "@/components/ui";
+import { type ApiError, apiGet, apiSend, fetcher } from "@/lib/api";
+import { startDownload } from "@/lib/download";
+import { formatDate } from "@/lib/format";
+import type { Checklist, ChecklistEntry, ChecklistStatus, ChecklistWarning, LibraryDocument, SignedUrl } from "@/lib/types";
+import { SourceButton } from "./SourceButton";
+
+const STATUS: Record<ChecklistStatus, { label: string; tone: "green" | "red" | "grey" | "blue" }> = {
+  present: { label: "Present", tone: "green" },
+  missing: { label: "Missing", tone: "red" },
+  not_applicable: { label: "Not applicable", tone: "grey" },
+  will_arrange: { label: "Will be arranged", tone: "blue" },
+};
+const MATCH_NOTE = { type: "matched by type", title: "matched by title — check", user: "chosen by you" } as const;
+
+function warningText(w: ChecklistWarning): string {
+  if (w.code === "expired") return `Expired on ${formatDate(w.date)}`;
+  if (w.code === "years") return `${w.required} years asked, ${w.available} in the library`;
+  return "The chosen file was removed";
+}
+
+function selectValue(entry: ChecklistEntry): string {
+  if (entry.item.checklist_choice === "file") return entry.document ? `file:${entry.document.id}` : "auto";
+  return entry.item.checklist_choice;
+}
+
+export function ChecklistPanel({ tenderId }: { tenderId: string }) {
+  const base = `tenders/${encodeURIComponent(tenderId)}`;
+  const { data, error, mutate } = useSWR<Checklist, ApiError>(`${base}/checklist`, fetcher);
+  const { data: library } = useSWR<LibraryDocument[], ApiError>("library", fetcher);
+  const { data: types } = useSWR<string[], ApiError>("library/types", fetcher);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [docType, setDocType] = useState("Other");
+  const textId = useId();
+  const typeId = useId();
+
+  async function choose(entry: ChecklistEntry, value: string) {
+    setProblem(null);
+    const body = value.startsWith("file:") ? { choice: "file", library_document_id: value.slice(5) } : { choice: value };
+    try {
+      await apiSend("PUT", `${base}/checklist/${encodeURIComponent(entry.item.id)}`, body);
+      await mutate();
+    } catch (e) {
+      setProblem((e as ApiError).detail);
+    }
+  }
+
+  async function download(storedFileId: string) {
+    setProblem(null);
+    try {
+      const { url } = await apiGet<SignedUrl>(`files/${encodeURIComponent(storedFileId)}/url`);
+      startDownload(url);
+    } catch (e) {
+      setProblem((e as ApiError).detail);
+    }
+  }
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setProblem(null);
+    try {
+      await apiSend("POST", `${base}/items`, { kind: "required_document", text: text.trim(), doc_type: docType });
+      setText("");
+      await mutate();
+    } catch (err) {
+      setProblem((err as ApiError).detail);
+    }
+  }
+
+  if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
+
+  return (
+    <Card className="space-y-6 sm:p-7">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <Eyebrow as="h2">Document checklist</Eyebrow>
+        {data && (
+          <p className="text-[13px] text-ink-2">
+            {`${data.counts.present} present · ${data.counts.missing} missing · ${data.counts.not_applicable} not applicable · ${data.counts.will_arrange} to arrange`}
+          </p>
+        )}
+      </div>
+
+      {!data ? (
+        <p className="text-[13.5px] text-ink-2">Loading…</p>
+      ) : data.entries.length === 0 ? (
+        <p className="text-[13.5px] text-ink-2">No required documents found yet. Read the documents, or add one.</p>
+      ) : (
+        <ul aria-label="Required documents" className="divide-y divide-line-soft">
+          {data.entries.map((entry) => {
+            const { item, document } = entry;
+            const sameType = (library ?? []).filter((d) => d.doc_type === item.doc_type);
+            const others = (library ?? []).filter((d) => d.doc_type !== item.doc_type);
+            return (
+              <li key={item.id} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_260px]">
+                <div className="min-w-0 space-y-1.5">
+                  <p className="break-words text-[14px] leading-snug text-ink">{item.text}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={STATUS[entry.status].tone}>{STATUS[entry.status].label}</Badge>
+                    {item.doc_type && <Badge tone="grey">{item.doc_type}</Badge>}
+                    {item.needs_review && <Badge tone="amber">Check</Badge>}
+                    <SourceButton file={item.file} page={item.page} snippet={item.snippet} />
+                  </div>
+                  {document && (
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+                      <span className="font-medium text-ink">{document.title}</span>
+                      {document.valid_until && <span>valid until {formatDate(document.valid_until)}</span>}
+                      {entry.match && <span className="text-ink-3">· {MATCH_NOTE[entry.match]}</span>}
+                      <Button variant="secondary" size="sm" aria-label={`Download ${document.title}`} onClick={() => download(document.stored_file_id)}>
+                        Download
+                      </Button>
+                    </div>
+                  )}
+                  {entry.warnings.map((w) => (
+                    <p key={w.code} className="text-[12.5px] text-amber-800">
+                      {warningText(w)}
+                    </p>
+                  ))}
+                </div>
+                <Select
+                  aria-label={`Document for ${item.text}`}
+                  className="h-8 w-full text-[13px]"
+                  value={selectValue(entry)}
+                  onChange={(e) => void choose(entry, e.target.value)}
+                >
+                  <option value="auto">Automatic</option>
+                  <option value="not_applicable">Not applicable</option>
+                  <option value="will_arrange">Will be arranged</option>
+                  {[...sameType, ...others].map((d) => (
+                    <option key={d.id} value={`file:${d.id}`}>{`${d.title} (${d.doc_type})`}</option>
+                  ))}
+                </Select>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {problem && <ErrorPanel message={problem} />}
+
+      <form onSubmit={add} className="flex flex-col gap-2 border-t border-line-soft pt-5 sm:flex-row">
+        <label htmlFor={textId} className="sr-only">
+          New required document
+        </label>
+        <Input id={textId} value={text} onChange={(e) => setText(e.target.value)} placeholder="A document the rules missed" />
+        <label htmlFor={typeId} className="sr-only">
+          Document type
+        </label>
+        <Select id={typeId} className="sm:w-56" value={docType} onChange={(e) => setDocType(e.target.value)}>
+          {(types ?? ["Other"]).map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </Select>
+        <Button type="submit" variant="secondary" disabled={!text.trim()}>
+          Add required document
+        </Button>
+      </form>
+    </Card>
+  );
+}

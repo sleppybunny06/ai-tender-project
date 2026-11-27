@@ -243,3 +243,31 @@ export interface Reading {
   files: FileReading[];
   items: ExtractedItem[];
 }
+
+export interface ChecklistDocument {
+  id: string;
+  title: string;
+  doc_type: string;
+  valid_until: string | null;
+  stored_file_id: string;
+}
+
+export type ChecklistWarning =
+  | { code: "expired"; date: string }
+  | { code: "years"; required: number; available: number }
+  | { code: "chosen_removed" };
+
+export type ChecklistStatus = "present" | "missing" | "not_applicable" | "will_arrange";
+
+export interface ChecklistEntry {
+  item: ExtractedItem;
+  status: ChecklistStatus;
+  document: ChecklistDocument | null;
+  match: "type" | "title" | "user" | null;
+  warnings: ChecklistWarning[];
+}
+
+export interface Checklist {
+  entries: ChecklistEntry[];
+  counts: Record<ChecklistStatus, number>;
+}

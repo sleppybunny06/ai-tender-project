@@ -7,6 +7,7 @@ import { ClosingBadge, StatusBadge } from "@/components/badges";
 import { BackLink, PageBody, PageHeader } from "@/components/page";
 import { Card, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
 import { TenderFilesPanel } from "@/features/files/TenderFilesPanel";
+import { ChecklistPanel } from "@/features/reading/ChecklistPanel";
 import { ReadingPanel } from "@/features/reading/ReadingPanel";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
@@ -152,6 +153,7 @@ export function TenderDetail({ id }: { id: string }) {
         </div>
 
         <ReadingPanel tenderId={t.id} onChanged={() => mutate()} />
+        <ChecklistPanel tenderId={t.id} />
       </PageBody>
     </>
   );
