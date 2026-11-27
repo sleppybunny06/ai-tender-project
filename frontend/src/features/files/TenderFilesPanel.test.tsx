@@ -130,12 +130,15 @@ describe("TenderFilesPanel", () => {
     serveList(tenderFiles());
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    server.use(
-      http.post(LIST, async () => {
-        await gate;
-        return HttpResponse.json(result());
-      }),
-    );
+    // Hold the uploads in fetch itself, not in an MSW handler. A multipart body left waiting in MSW
+    // fails on Node 24.22 ("Request body length does not match content-length header"; 24.13 is fine),
+    // so the upload errored before the progress line could render. See also src/test/upload.ts.
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (!(init?.body instanceof FormData)) return realFetch(input, init);
+      await gate;
+      return HttpResponse.json(result());
+    });
     renderPanel();
     const user = userEvent.setup();
     await screen.findByText("The portal listed no documents for this tender.");
