@@ -166,6 +166,49 @@ Windows PC in India instead:
 **In use (2026-11-27):** task "Tender Desk crawl" on the developer's PC, against
 https://tender-api-9erm.onrender.com.
 
+## File storage (Supabase Storage)
+
+Uploaded documents (tender files and the company library) live in a **private** Supabase
+Storage bucket, `tender-files`, on the same Supabase project as the database. Each file is
+stored once per company under `blobs/<first two hex chars>/<sha256>`, however many tenders it
+is attached to. Nothing is ever deleted: "Remove" only hides a file, the blob and its record stay.
+
+1. **Secret key.** Read the project's server-side secret key (type `secret`, `sb_secret_...`)
+   with the Supabase CLI and save it to `private-data/deploy-secrets.txt` as
+   `SUPABASE_SECRET_KEY`. Never paste it into chat, logs or the frontend:
+   ```powershell
+   supabase projects api-keys --remote=<project-ref> --reveal -o json
+   ```
+2. **Bucket.** Create it once, private, from `backend/` (reads the key from the secrets file):
+   ```powershell
+   .venv\Scripts\python -c "import asyncio; from pathlib import Path; from app.files.store import SupabaseFileStore; s = dict(l.split('=', 1) for l in Path('../private-data/deploy-secrets.txt').read_text().splitlines() if '=' in l and not l.startswith('#')); asyncio.run(SupabaseFileStore('https://' + s['SUPABASE_PROJECT_REF'].strip() + '.supabase.co', s['SUPABASE_SECRET_KEY'].strip(), 'tender-files').ensure_bucket())"
+   ```
+   Running it again is harmless (an existing bucket is left as it is).
+3. **Backend environment** (Render):
+
+   | Name | Value |
+   | --- | --- |
+   | `FILE_STORE` | `supabase` (default `local`, for development) |
+   | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `SUPABASE_SECRET_KEY` | the secret key from step 1 |
+   | `STORAGE_BUCKET` | `tender-files` |
+   | `MAX_UPLOAD_BYTES` | optional, default 26214400 (25 MB per file) |
+   | `STORAGE_QUOTA_BYTES` | optional, default 1073741824 (the free tier's 1 GB) |
+
+   Set them in the dashboard, or one at a time through the API
+   (`PUT /v1/services/<service-id>/env-vars/<NAME>` with `{"value": "..."}`), which leaves the
+   other variables alone. Migration `0002` (the document tables) runs on the next start.
+
+Downloads use signed URLs that expire after 5 minutes and carry `download=<file name>`, so the
+browser saves the file under its real name. The storage meter on the Company documents page
+warns at 70% and 90% of the quota.
+
+Local development needs nothing: with `FILE_STORE=local` files go to `LOCAL_FILE_DIR`
+(default `./data/files`, git-ignored).
+
+**In use (2026-11-27):** bucket `tender-files` on project `qinoukqbssjtvkyxmzxb`; Render
+service `tender-api` builds from branch `feat/plan-3-documents`.
+
 ## Deploy the frontend (Cloudflare)
 
 The web app in `frontend/` runs as a Cloudflare Worker. Cloudflare's free plan allows
