@@ -182,8 +182,10 @@ export function CheckList({ items, className }: { items: { key: string; title: R
 }
 
 // Tables: one look for every list screen.
+// `relative` matters: without it, absolutely positioned bits inside the table (the sr-only "Actions"
+// header) escape this scroll box and make the whole page scroll sideways on phones.
 export function TableShell({ children }: { children: ReactNode }) {
-  return <div className="overflow-x-auto rounded-xl border border-line bg-surface">{children}</div>;
+  return <div className="relative overflow-x-auto rounded-xl border border-line bg-surface">{children}</div>;
 }
 export const tableClass = {
   table: "min-w-full text-[13.5px]",

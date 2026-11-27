@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Button, Input, Select, smallLabelClass } from "@/components/ui";
 import { PORTAL_LABELS } from "@/lib/labels";
 import type { TenderQuery } from "./query";
@@ -11,7 +11,13 @@ const TEXT_KEYS: TextKey[] = ["q", "authority", "closing_to", "value_min", "valu
 /** Text filters apply on Enter or Apply; the portal select and "include closed" apply at once. */
 export function TenderFilters({ query, onApply }: { query: TenderQuery; onApply: (changes: TenderQuery) => void }) {
   const [draft, setDraft] = useState<Record<TextKey, string>>(() => pick(query));
-  useEffect(() => setDraft(pick(query)), [query]);
+  // When the applied query changes (Apply, a tab, the URL), reset the draft to it. Done during render
+  // rather than in an effect, so the form never paints once with the old text.
+  const [shown, setShown] = useState(query);
+  if (shown !== query) {
+    setShown(query);
+    setDraft(pick(query));
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();

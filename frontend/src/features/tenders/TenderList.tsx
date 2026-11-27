@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
 import { Button, Card, EmptyState, ErrorPanel, TableShell, cx, tableClass } from "@/components/ui";
@@ -18,11 +18,14 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
   const [query, setQuery] = useState<TenderQuery>(() => parseQuery(initialQuery));
   const [actionError, setActionError] = useState<string | null>(null);
   // Follow URL changes made outside this component (nav link, Back button). Our own updates already
-  // match the URL, so they don't loop.
-  useEffect(() => {
+  // match the URL, so they don't loop. Done during render rather than in an effect, so the old list
+  // never paints for a frame after the URL moves.
+  const [seenUrl, setSeenUrl] = useState(initialQuery);
+  if (seenUrl !== initialQuery) {
+    setSeenUrl(initialQuery);
     const fromUrl = parseQuery(initialQuery);
-    setQuery((current) => (toUrlQuery(current) === toUrlQuery(fromUrl) ? current : fromUrl));
-  }, [initialQuery]);
+    if (toUrlQuery(query) !== toUrlQuery(fromUrl)) setQuery(fromUrl);
+  }
   // The "now" used for open-tenders-only is fixed per query, so SWR keeps a stable key.
   const key = useMemo(() => `tenders?${buildTenderQuery(query)}`, [query]);
   const { data, error, isLoading, mutate } = useSWR<TenderPage, ApiError>(key, fetcher, { keepPreviousData: true });

@@ -81,7 +81,9 @@ describe("ProfileForm", () => {
       turnover: [{ year: "2024-25", amount_inr: "12500000.50" }],
       extras: { "EPF code": "JH/RNC/0000000", "ESI code": "123" },
     });
-  });
+    // ~60 typed keystrokes: about 2.5 s on an idle machine, past the 5 s default when the suite runs
+    // alongside a dev server.
+  }, 15_000);
 
   it("field_errors_from_422_shown_next_to_fields", async () => {
     serve(companyProfile());
