@@ -1,12 +1,14 @@
 import asyncio
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.files.store import FileStoreError, LocalFileStore
 from app.jobs.runner import HANDLERS
-from app.models import ActivityLog, DocumentText, ExtractedItem, Job, TenderAnalysis
+from app.models import ActivityLog, DocumentText, ExtractedItem, Job, Tender, TenderAnalysis
+from app.reading.numbers import IST
 from app.reading import pipeline
 from app.reading.ocr import OcrFailed, OcrUnavailable
 from app.reading.pipeline import JOB_KIND_READ, request_reading, run_reading
@@ -157,7 +159,7 @@ async def test_ocr_unavailable_skips_with_message(session, store, company, monke
     doc_text = await session.scalar(select(DocumentText))
     assert doc_text.status == "done"
     assert doc_text.message == "Scanned pages can't be read on this server (OCR is not installed)."
-    assert [p.method for p in await load_pages(store, doc_text.text_key)] == ["skipped", "skipped"]
+    assert [p.method for p in await load_pages(store, doc_text.text_key)] == ["failed", "failed"]
 
 
 async def test_ocr_failure_on_one_page_skips_that_page(session, store, company, monkeypatch):
@@ -167,7 +169,8 @@ async def test_ocr_failure_on_one_page_skips_that_page(session, store, company, 
     analysis = await read(session, store, tender)
     assert analysis.status == "done"
     doc_text = await session.scalar(select(DocumentText))
-    assert [p.method for p in await load_pages(store, doc_text.text_key)] == ["skipped", "ocr"]
+    assert [p.method for p in await load_pages(store, doc_text.text_key)] == ["failed", "ocr"]
+    assert (doc_text.ocr_pages_done, doc_text.message) == (1, "1 scanned page couldn't be read.")
     assert tender.emd_inr == Decimal("5000")
 
 
@@ -291,3 +294,64 @@ async def test_request_reading_reuses_queued(session, company):
 def test_text_key_and_handler_registered():
     assert text_key("ab" + "0" * 62) == "texts/ab/ab" + "0" * 62 + ".json.gz"
     assert JOB_KIND_READ in HANDLERS
+
+
+async def test_changes_made_during_reading_are_not_overwritten(session, store, company, monkeypatch):
+    tender = await make_tender(session, company)
+    await attach(session, store, company, tender, "scan.pdf", make_pdf(""))
+
+    async def ocr_while_someone_edits(png, languages, timeout):
+        # Another request changes the tender while the scan is read (not through the job's copy).
+        await session.execute(
+            update(Tender).where(Tender.id == tender.id).values(status="dropped", emd_inr=Decimal("99999"))
+            .execution_options(synchronize_session=False)
+        )
+        return "EMD Amount : Rs. 25,000"
+
+    monkeypatch.setattr(pipeline, "ocr_png", ocr_while_someone_edits)
+    await read(session, store, tender)
+    assert (tender.status, tender.emd_inr) == ("dropped", Decimal("99999"))
+
+
+async def test_page_that_killed_the_process_is_skipped_on_resume(session, store, company, monkeypatch):
+    fake = FakeOcr(lambda n: SystemExit() if n == 2 else f"Scanned page text number {n}")
+    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    tender = await make_tender(session, company)
+    await attach(session, store, company, tender, "drawing.pdf", make_pdf("", "", ""))
+    analysis = await request_reading(session, tender, None, "auto")
+    await session.commit()
+    with pytest.raises(SystemExit):  # stands in for the server being killed (out of memory)
+        await run_reading(session, store, analysis.id)
+    await session.rollback()
+    await run_reading(session, store, analysis.id)
+    assert fake.calls == 3  # page 2 is not tried again
+    doc_text = await session.scalar(select(DocumentText))
+    await session.refresh(doc_text)
+    assert [p.method for p in await load_pages(store, doc_text.text_key)] == ["ocr", "failed", "ocr"]
+    assert doc_text.message == "1 scanned page couldn't be read."
+
+
+async def test_manual_reread_retries_failed_pages(session, store, company, monkeypatch):
+    fake = FakeOcr(lambda n: OcrFailed("OCR timed out") if n == 1 else "EMD Amount : 5,000")
+    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    tender = await make_tender(session, company)
+    await attach(session, store, company, tender, "scan.pdf", make_pdf(""))
+    await read(session, store, tender, trigger="auto")
+    assert tender.emd_inr is None
+    await read(session, store, tender, trigger="manual")
+    assert tender.emd_inr == Decimal("5000")
+    doc_text = await session.scalar(select(DocumentText))
+    await session.refresh(doc_text)
+    assert (doc_text.ocr_pages_done, doc_text.message) == (1, None)
+
+
+async def test_corrigendum_values_win(session, store, company):
+    tender = await make_tender(session, company)
+    bid = await attach(session, store, company, tender, "NIT.pdf", make_pdf(*NIC_PAGES))
+    revised = NIC_PAGES[0].replace("1,95,100", "2,00,000").replace("01-Dec-2026 11:00 AM", "08-Dec-2026 11:00 AM")
+    corrigendum = await attach(session, store, company, tender, "Corrigendum 1.pdf", make_pdf(revised))
+    corrigendum.created_at = bid.created_at + timedelta(minutes=5)
+    await session.flush()
+    await read(session, store, tender)
+    assert tender.emd_inr == Decimal("200000")
+    assert tender.closing_at == datetime(2026, 12, 8, 11, 0, tzinfo=IST)

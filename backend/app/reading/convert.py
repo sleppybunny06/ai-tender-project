@@ -12,7 +12,10 @@ from typing import Literal
 
 import pymupdf
 
-PageMethod = Literal["text", "ocr", "pending", "skipped"]
+# text: read from the file; ocr: read by OCR; pending: OCR still to do; skipped: over the OCR cap;
+# failed: OCR was tried and failed (a manual "Read again" tries it again).
+PageMethod = Literal["text", "ocr", "pending", "skipped", "failed"]
+MAX_RENDER_PIXELS = 12_000_000  # an A0 drawing at 200 dpi would be 62 MP, too much for 512 MB
 
 PDF_UNREADABLE = "This PDF is password-protected or damaged."
 OLD_WORD = "Old Word (.doc) files can't be read; save it as PDF or .docx and upload it again."
@@ -187,6 +190,11 @@ def convert(data: bytes, filename: str) -> Converted:
 
 
 def render_png(data: bytes, page: int, dpi: int) -> bytes:
-    """One PDF page (1-based) as a PNG, for OCR. Only this one image is held in memory."""
+    """One PDF page (1-based) as a PNG, for OCR. Only this one image is held in memory, and a huge
+    page (a drawing sheet) is drawn at a lower resolution so it stays under MAX_RENDER_PIXELS."""
     with pymupdf.open(stream=data, filetype="pdf") as doc:
-        return doc.load_page(page - 1).get_pixmap(dpi=dpi).tobytes("png")
+        sheet = doc.load_page(page - 1)
+        pixels = (sheet.rect.width / 72 * dpi) * (sheet.rect.height / 72 * dpi)
+        if pixels > MAX_RENDER_PIXELS:
+            dpi = max(36, int(dpi * (MAX_RENDER_PIXELS / pixels) ** 0.5))
+        return sheet.get_pixmap(dpi=dpi).tobytes("png")

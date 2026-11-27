@@ -135,3 +135,11 @@ def test_scanned_page_with_signature_text_needs_ocr():
     page.insert_text((300, 800), "Digitally signed by A. Officer Date: 2026.11.27 16:01:25 IST Location: Jharkhand-JH", fontsize=6)
     result = convert(doc.tobytes(), "Tendernotice_1.pdf")
     assert result.pages == [PageText(page=1, text="", method="pending")]
+
+
+def test_render_png_caps_huge_pages():
+    doc = pymupdf.open()
+    doc.new_page(width=2384, height=3370).insert_text((100, 100), "A0 drawing", fontsize=40)  # an A0 sheet
+    png = pymupdf.Pixmap(render_png(doc.tobytes(), 1, 200))
+    assert png.width * png.height <= 12_000_000
+    assert png.width > 2000  # still readable, just not 62 megapixels

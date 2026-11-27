@@ -6,6 +6,7 @@ sleep resumes where it stopped. Extraction and finishing commit together.
 """
 
 import asyncio
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -41,6 +42,8 @@ FIELD_LABELS = {
 }
 MONEY_KEYS = frozenset({"value_inr", "emd_inr", "tender_fee_inr"})
 DATE_KEYS = frozenset({"closing_at", "opening_at"})
+# Files whose values replace the original documents' (a corrigendum extends the closing date).
+_CORRIGENDUM = re.compile(r"corrigend|addend|amendment|revised|shuddhi|शुद्धि", re.IGNORECASE)
 FieldValue = Decimal | datetime | int
 
 
@@ -171,6 +174,11 @@ async def _run(session: AsyncSession, store: FileStore, analysis: TenderAnalysis
 
     analysis.step = "ocr"
     await session.commit()
+    if analysis.trigger == "manual":
+        for _, stored in files:
+            doc_text = texts[stored.id]
+            if doc_text.status == "done" and doc_text.text_key:
+                await _retry_failed_pages(session, store, doc_text)
     waiting = [(stored, texts[stored.id]) for _, stored in files if texts[stored.id].status == "ocr"]
     progress = [sum(t.ocr_pages_done for _, t in waiting), sum(t.ocr_pages_total for _, t in waiting)]
     for stored, doc_text in waiting:
@@ -213,35 +221,74 @@ async def _ocr(
     pages = await load_pages(store, doc_text.text_key)
     is_pdf = PurePath(stored.original_name).suffix.lower() == ".pdf"
     data: bytes | None = None
+    unavailable = False
     for page in pages:
         if page.method != "pending":
             continue
         if data is None:
             data = await store.get(stored.storage_key)
-        try:
-            png = await asyncio.to_thread(render_png, data, page.page, settings.ocr_dpi) if is_pdf else data
-        except Exception:  # a damaged page can't be drawn; the rest of the file still can
-            page.method = "skipped"
-        else:
-            try:
-                text = await ocr_png(png, settings.ocr_languages, settings.ocr_timeout_seconds)
-            except OcrUnavailable:
-                for rest in pages:
-                    if rest.method == "pending":
-                        rest.method = "skipped"
-                doc_text.message = OCR_MISSING
-                await save_pages(store, doc_text.text_key, pages)
-                break
-            except OcrFailed:
-                page.method = "skipped"
-            else:
-                page.text, page.method = clean_text(text), "ocr"
+        # Marked failed before trying: if this page takes the server down (out of memory), the
+        # resumed job moves on instead of crashing on it again.
+        page.method = "failed"
         await save_pages(store, doc_text.text_key, pages)
-        doc_text.ocr_pages_done += 1
+        try:
+            text = await _ocr_page(data, page.page, is_pdf, settings)
+        except asyncio.CancelledError:  # a normal shutdown: try this page again after the restart
+            page.method = "pending"
+            await save_pages(store, doc_text.text_key, pages)
+            raise
+        except OcrUnavailable:
+            unavailable = True
+            for rest in pages:
+                if rest.method == "pending":
+                    rest.method = "failed"
+            await save_pages(store, doc_text.text_key, pages)
+            break
+        except OcrFailed:
+            pass  # stays "failed"; a manual "Read again" tries it again
+        else:
+            page.text, page.method = clean_text(text), "ocr"
+            doc_text.ocr_pages_done += 1
+        await save_pages(store, doc_text.text_key, pages)
         progress[0] += 1
         analysis.message = f"Reading scanned pages: {progress[0]} of {progress[1]}"
         await session.commit()
     doc_text.status = "done"
+    doc_text.message = _ocr_message(pages, settings, unavailable)
+    await session.commit()
+
+
+async def _ocr_page(data: bytes, page: int, is_pdf: bool, settings: Settings) -> str:
+    try:
+        png = await asyncio.to_thread(render_png, data, page, settings.ocr_dpi) if is_pdf else data
+    except Exception:  # a damaged page can't be drawn; the rest of the file still can
+        raise OcrFailed("the page can't be drawn") from None
+    return await ocr_png(png, settings.ocr_languages, settings.ocr_timeout_seconds)
+
+
+def _ocr_message(pages: list[PageText], settings: Settings, unavailable: bool) -> str | None:
+    notes = []
+    if any(p.method == "skipped" for p in pages):
+        notes.append(f"Only the first {settings.ocr_max_pages_per_file} scanned pages are read.")
+    failed = sum(p.method == "failed" for p in pages)
+    if unavailable:
+        notes.append(OCR_MISSING)
+    elif failed:
+        notes.append(f"{failed} scanned page{'' if failed == 1 else 's'} couldn't be read.")
+    return " ".join(notes) or None
+
+
+async def _retry_failed_pages(session: AsyncSession, store: FileStore, doc_text: DocumentText) -> None:
+    """A manual "Read again" gives pages whose OCR failed another try."""
+    pages = await load_pages(store, doc_text.text_key)
+    failed = [p for p in pages if p.method == "failed"]
+    if not failed:
+        return
+    for page in failed:
+        page.method = "pending"
+    await save_pages(store, doc_text.text_key, pages)
+    doc_text.status = "ocr"
+    doc_text.ocr_pages_total = doc_text.ocr_pages_done + len(failed)
     await session.commit()
 
 
@@ -253,10 +300,20 @@ class _Found:
     annexures: list[tuple[TenderFile, Annexure]]
 
 
+def _is_corrigendum(filename: str) -> bool:
+    return bool(_CORRIGENDUM.search(filename))
+
+
 def _apply_rules(per_file: list[tuple[TenderFile, list[PageText]]]) -> _Found:
-    """Rules over every file in order: the first hit per field wins, lists are de-duplicated."""
+    """Rules over every file (oldest first): lists are de-duplicated, and for each value the first
+    hit wins, reading corrigenda first (newest first) so a revised EMD or date replaces the old."""
     found = _Found([], [], [], [])
-    seen_fields: set[str] = set()
+    by_value_priority = [f for f in reversed(per_file) if _is_corrigendum(f[0].filename)]
+    by_value_priority += [f for f in per_file if not _is_corrigendum(f[0].filename)]
+    for tender_file, pages in by_value_priority:
+        for hit in extract_fields(pages):
+            if all(hit.key != existing.key for _, existing in found.fields):
+                found.fields.append((tender_file, hit))
     seen: dict[str, set[str]] = {"required_document": set(), "eligibility": set(), "annexure": set()}
 
     def first(kind: str, text: str) -> bool:
@@ -267,10 +324,6 @@ def _apply_rules(per_file: list[tuple[TenderFile, list[PageText]]]) -> _Found:
         return True
 
     for tender_file, pages in per_file:
-        for hit in extract_fields(pages):
-            if hit.key not in seen_fields:
-                seen_fields.add(hit.key)
-                found.fields.append((tender_file, hit))
         found.requirements += [(tender_file, r) for r in extract_requirements(pages) if first("required_document", r.text)]
         found.criteria += [(tender_file, c) for c in extract_eligibility(pages) if first("eligibility", c.text)]
         found.annexures += [(tender_file, a) for a in extract_annexures(pages) if first("annexure", a.title)]
@@ -291,6 +344,9 @@ async def _extract_and_finish(
         ocr_pages += sum(p.method == "ocr" for p in pages)
         per_file.append((tender_file, [p for p in pages if p.method in ("text", "ocr")]))
     found = await asyncio.to_thread(_apply_rules, per_file)
+    # The tender may have changed while the scans were read (status, a value typed in): work from
+    # the row as it is now, locked until this commits.
+    tender = await session.get(Tender, tender.id, populate_existing=True, with_for_update=True)
 
     stamp = now()
     current = list(
