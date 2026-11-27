@@ -213,3 +213,69 @@ class CompanyProfile(TimestampMixin, Base):
     bank_name_branch: Mapped[str | None] = mapped_column(Text)
     turnover: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
     extras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+# --- Reading documents (plan 5) ----------------------------------------------------------------
+
+ITEM_KINDS = ("field", "eligibility", "required_document", "annexure")
+CHECKLIST_CHOICES = ("auto", "file", "not_applicable", "will_arrange")
+# The Tender columns that values read from the documents may fill (only while they are empty).
+FIELD_KEYS = ("value_inr", "emd_inr", "tender_fee_inr", "closing_at", "opening_at", "bid_validity_days", "work_period_days")
+
+
+class DocumentText(TimestampMixin, Base):
+    """Page text of one stored file. The text itself is gzip JSON in the file store (text_key)."""
+
+    __tablename__ = "document_texts"
+    __table_args__ = (UniqueConstraint("company_id", "stored_file_id", name="uq_document_text_file"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stored_files.id"))
+    status: Mapped[str] = mapped_column(String(20))  # converting | ocr | done | unsupported | failed
+    page_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ocr_pages_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ocr_pages_done: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    text_key: Mapped[str | None] = mapped_column(Text)
+    message: Mapped[str | None] = mapped_column(Text)
+
+
+class TenderAnalysis(TimestampMixin, Base):
+    """One run of reading a tender's documents."""
+
+    __tablename__ = "tender_analyses"
+    __table_args__ = (Index("ix_tender_analyses_tender_id", "tender_id"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
+    status: Mapped[str] = mapped_column(String(20), default="queued", server_default="queued")  # queued | running | done | failed
+    step: Mapped[str | None] = mapped_column(String(20))  # convert | ocr | extract
+    message: Mapped[str | None] = mapped_column(Text)
+    trigger: Mapped[str] = mapped_column(String(10))  # auto | manual
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExtractedItem(TimestampMixin, Base):
+    """A value, eligibility criterion, required document or annexure read from a tender's documents
+    (source "rule") or added by a user (source "user"). Never deleted: removed or superseded."""
+
+    __tablename__ = "extracted_items"
+    __table_args__ = (Index("ix_extracted_items_tender_id", "tender_id"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
+    analysis_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tender_analyses.id"))
+    kind: Mapped[str] = mapped_column(String(20))  # ITEM_KINDS
+    field_key: Mapped[str | None] = mapped_column(String(30))  # FIELD_KEYS, for kind "field"
+    text: Mapped[str] = mapped_column(Text)
+    value: Mapped[dict | None] = mapped_column(JSONB)
+    doc_type: Mapped[str | None] = mapped_column(String(100))
+    years_required: Mapped[int | None] = mapped_column(Integer)
+    tender_file_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tender_files.id"))
+    page: Mapped[int | None] = mapped_column(Integer)
+    snippet: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(10))  # rule | user
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    user_edited: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checklist_choice: Mapped[str] = mapped_column(String(20), default="auto", server_default="auto")  # CHECKLIST_CHOICES
+    chosen_library_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("library_documents.id"))

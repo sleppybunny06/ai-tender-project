@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     storage_quota_bytes: int = 1_073_741_824  # Supabase free tier: 1 GB
     # Chrome extension (plan 4)
     active_tender_minutes: int = 30
+    # Reading documents (plan 5)
+    ocr_languages: str = "eng+hin"
+    ocr_dpi: int = 200
+    ocr_max_pages_per_file: int = 60
+    ocr_timeout_seconds: int = 180
 
 
 @lru_cache
