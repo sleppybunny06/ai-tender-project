@@ -64,9 +64,13 @@ async def test_supabase_signed_url_uses_download_name_and_expiry():
         )
         async with httpx.AsyncClient() as client:
             url = await supa(client).signed_url(blob_key(SHA), "NIT.pdf", 300)
-    assert json.loads(route.calls[0].request.content) == {"expiresIn": 300, "download": "NIT.pdf"}
+            spaced = await supa(client).signed_url(blob_key(SHA), "Tender Notice (1) निविदा.pdf", 300)
+    assert json.loads(route.calls[0].request.content) == {"expiresIn": 300}
     assert url.startswith(f"{BASE}/storage/v1/object/sign/tender-files/")
-    assert "token=t" in url
+    # Storage only sends Content-Disposition (the real file name) when `download` is on the URL;
+    # without it a browser saves the file under its SHA-256 blob name, with no extension.
+    assert url.endswith("?token=t&download=NIT.pdf")
+    assert spaced.endswith("&download=Tender%20Notice%20%281%29%20%E0%A4%A8%E0%A4%BF%E0%A4%B5%E0%A4%BF%E0%A4%A6%E0%A4%BE.pdf")
 
 
 async def test_supabase_error_message_has_no_key():
