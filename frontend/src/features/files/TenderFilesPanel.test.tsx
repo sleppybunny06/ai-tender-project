@@ -130,11 +130,11 @@ describe("TenderFilesPanel", () => {
     serveList(tenderFiles());
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    server.use(
-      http.post(LIST, async () => {
-        await gate;
-        return HttpResponse.json(result());
-      }),
+    // Hold the uploads at fetch, not in an MSW handler that waits: on Node 24.21 (CI), a waiting
+    // handler for a multipart body makes undici send the body itself and fail on content-length.
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      init?.body instanceof FormData ? gate.then(() => HttpResponse.json(result())) : realFetch(input, init),
     );
     renderPanel();
     const user = userEvent.setup();
