@@ -7,6 +7,7 @@ import { ClosingBadge, StatusBadge } from "@/components/badges";
 import { BackLink, PageBody, PageHeader } from "@/components/page";
 import { Card, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
 import { TenderFilesPanel } from "@/features/files/TenderFilesPanel";
+import { ReadingPanel } from "@/features/reading/ReadingPanel";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
@@ -149,6 +150,8 @@ export function TenderDetail({ id }: { id: string }) {
 
           <TenderFilesPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
         </div>
+
+        <ReadingPanel tenderId={t.id} onChanged={() => mutate()} />
       </PageBody>
     </>
   );

@@ -1,4 +1,4 @@
-import type { CompanyProfile, LibraryDocument, Tender, TenderFile, TenderFiles } from "@/lib/types";
+import type { Analysis, CompanyProfile, ExtractedItem, FileReading, LibraryDocument, Reading, Tender, TenderFile, TenderFiles } from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -103,4 +103,56 @@ export function companyProfile(overrides: Partial<CompanyProfile> = {}): Company
     updated_at: "2026-11-27T05:30:00Z",
     ...overrides,
   };
+}
+
+export function analysis(overrides: Partial<Analysis> = {}): Analysis {
+  return {
+    id: "a1",
+    status: "done",
+    step: null,
+    message: "Read 1 files (0 pages by OCR). Found 2 values, 1 required documents, 1 eligibility criteria, 1 annexures.",
+    trigger: "auto",
+    started_at: "2026-11-27T05:30:00Z",
+    finished_at: "2026-11-27T05:31:00Z",
+    created_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}
+
+export function fileReading(overrides: Partial<FileReading> = {}): FileReading {
+  return {
+    tender_file_id: "f1",
+    filename: "bid.pdf",
+    status: "done",
+    page_count: 12,
+    ocr_pages_done: 0,
+    ocr_pages_total: 0,
+    message: null,
+    ...overrides,
+  };
+}
+
+export function extractedItem(overrides: Partial<ExtractedItem> = {}): ExtractedItem {
+  return {
+    id: "i1",
+    kind: "eligibility",
+    field_key: null,
+    text: "The bidder must have a valid GST registration.",
+    value: null,
+    doc_type: null,
+    years_required: null,
+    file: { tender_file_id: "f1", filename: "bid.pdf" },
+    page: 2,
+    snippet: "1. The bidder must have a valid GST registration.",
+    source: "rule",
+    needs_review: false,
+    user_edited: false,
+    checklist_choice: "auto",
+    differs_from_portal: false,
+    ...overrides,
+  };
+}
+
+export function reading(overrides: Partial<Reading> = {}): Reading {
+  return { analysis: analysis(), files: [fileReading()], items: [], ...overrides };
 }

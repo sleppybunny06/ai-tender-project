@@ -186,3 +186,60 @@ export interface CompanyProfile {
   extras: Record<string, string>;
   updated_at: string | null;
 }
+
+// --- Reading documents (plan 5) ---
+
+export type AnalysisStatus = "queued" | "running" | "done" | "failed";
+
+export interface Analysis {
+  id: string;
+  status: AnalysisStatus;
+  step: "convert" | "ocr" | "extract" | null;
+  message: string | null;
+  trigger: "auto" | "manual";
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface FileReading {
+  tender_file_id: string;
+  filename: string;
+  status: "ocr" | "done" | "unsupported" | "failed" | null;
+  page_count: number;
+  ocr_pages_done: number;
+  ocr_pages_total: number;
+  message: string | null;
+}
+
+export type ItemKind = "field" | "eligibility" | "required_document" | "annexure";
+export type ChecklistChoice = "auto" | "file" | "not_applicable" | "will_arrange";
+
+export interface ItemSource {
+  tender_file_id: string;
+  filename: string;
+}
+
+export interface ExtractedItem {
+  id: string;
+  kind: ItemKind;
+  field_key: string | null;
+  text: string;
+  value: { inr?: string; at?: string; days?: number } | null;
+  doc_type: string | null;
+  years_required: number | null;
+  file: ItemSource | null;
+  page: number | null;
+  snippet: string | null;
+  source: "rule" | "user";
+  needs_review: boolean;
+  user_edited: boolean;
+  checklist_choice: ChecklistChoice;
+  differs_from_portal: boolean;
+}
+
+export interface Reading {
+  analysis: Analysis | null;
+  files: FileReading[];
+  items: ExtractedItem[];
+}
