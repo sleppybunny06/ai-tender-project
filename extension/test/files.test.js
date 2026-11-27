@@ -13,18 +13,23 @@ describe("toFileUrl", () => {
 });
 
 describe("uploadName", () => {
-  it("drops Chrome's duplicate-download suffix", () => {
-    assert.equal(uploadName("C:\\Downloads\\Tendernotice_1 (1).pdf"), "Tendernotice_1.pdf");
-    assert.equal(uploadName("/d/BOQ (12).xls"), "BOQ.xls");
-  });
-
-  it("keeps an ordinary name", () => {
+  it("is the saved file's name", () => {
     assert.equal(uploadName("/d/Annexure.pdf"), "Annexure.pdf");
     assert.equal(uploadName("C:\\Downloads\\F-2-51.pdf"), "F-2-51.pdf");
   });
 
-  it("handles a name with no extension", () => {
-    assert.equal(uploadName("/d/notice (3)"), "notice");
+  it("drops a browser's (1) when that gives a name the portal listed", () => {
+    assert.equal(uploadName("C:\\Downloads\\Tendernotice_1 (1).pdf", ["Tendernotice_1.pdf"]), "Tendernotice_1.pdf");
+    assert.equal(uploadName("/d/boq_164278 (12).XLS", ["BOQ_164278.xls"]), "boq_164278.XLS");
+  });
+
+  it("keeps a portal's own (2) when that is the listed name", () => {
+    assert.equal(uploadName("/d/Corrigendum (2).pdf", ["Corrigendum (2).pdf", "Corrigendum.pdf"]), "Corrigendum (2).pdf");
+  });
+
+  it("keeps the saved name when nothing listed matches", () => {
+    assert.equal(uploadName("C:\\Downloads\\Tendernotice_1 (1).pdf"), "Tendernotice_1 (1).pdf");
+    assert.equal(uploadName("/d/Other (1).pdf", ["NIT.pdf"]), "Other (1).pdf");
   });
 });
 

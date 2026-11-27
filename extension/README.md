@@ -38,8 +38,10 @@ retried the same way. A file that already belongs to a tender is only ever retri
 tender: if another tender is collecting by then, the popup asks you to click **Get documents** on
 the right one first.
 
-If Chrome saved a second copy as `Tendernotice_1 (1).pdf`, it is sent as `Tendernotice_1.pdf`, so
-it still matches the document name the portal listed. The same file sent twice is stored once.
+Every NIC tender lists `Tendernotice_1.pdf`, so Chrome saves the second one as
+`Tendernotice_1 (1).pdf`. When the tender lists `Tendernotice_1.pdf`, the file is sent under that
+name. A file the portal itself named with a number in brackets keeps its name. The same file sent
+twice is stored once.
 
 ## For the admin
 

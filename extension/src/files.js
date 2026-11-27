@@ -14,11 +14,19 @@ export function toFileUrl(path) {
   return `file://${parts.map(encodeURIComponent).join("/")}`;
 }
 
-/** The name to upload under: the saved file's name without Chrome's " (1)" duplicate suffix, so
- *  a re-download still matches the portal's document name. */
-export function uploadName(path) {
-  const base = path.replaceAll("\\", "/").split("/").pop();
-  return base.replace(/ \(\d+\)(?=\.[^.]+$|$)/, "");
+// Same comparison as the server's expected-document check: case and runs of spaces ignored.
+const normalise = (name) => name.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+/** The name to upload under. Every NIC tender lists Tendernotice_1.pdf, so Chrome saves the second
+ *  one as "Tendernotice_1 (1).pdf". When dropping that " (N)" gives a name the portal listed, the
+ *  file is sent under the listed name. Otherwise the saved name is kept as is, so a portal file
+ *  really called "Corrigendum (2).pdf" keeps its name. */
+export function uploadName(path, expected = []) {
+  const saved = path.replaceAll("\\", "/").split("/").pop();
+  const listed = new Set(expected.map(normalise));
+  if (listed.has(normalise(saved))) return saved;
+  const withoutCopy = saved.replace(/\s*\(\d{1,3}\)(?=\.[^.]*$|$)/, "");
+  return withoutCopy !== saved && listed.has(normalise(withoutCopy)) ? withoutCopy : saved;
 }
 
 /** The saved file's bytes. Throws FILE_ACCESS_HELP when Chrome refuses the read. */

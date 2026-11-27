@@ -40,7 +40,8 @@ async function attempt(entry, deps) {
   }
   if (!active) return { status: "skipped", message: NO_ACTIVE_TENDER, tenderId: null, tenderTitle: null };
 
-  const tender = { tenderId: active.tender_id, tenderTitle: active.title };
+  const filename = uploadName(entry.path, active.expected_documents ?? []);
+  const tender = { tenderId: active.tender_id, tenderTitle: active.title, filename };
   let blob;
   try {
     blob = await deps.readFile(entry.path);
@@ -48,7 +49,7 @@ async function attempt(entry, deps) {
     return { ...tender, status: "failed", message: err.message };
   }
   try {
-    const out = await withRetry(() => deps.client.uploadToActive(active.tender_id, entry.filename, blob), deps);
+    const out = await withRetry(() => deps.client.uploadToActive(active.tender_id, filename, blob), deps);
     if (out.attached.length > 0) return { ...tender, status: "sent", message: null };
     return { ...tender, status: "failed", message: out.rejected[0]?.message ?? "The server did not keep the file." };
   } catch (err) {

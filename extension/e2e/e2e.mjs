@@ -86,7 +86,15 @@ const elsewhere = await serve(18766, { "PERSONAL.pdf": "%PDF-1.4 personal" });
 // ---- browser -----------------------------------------------------------------------------------
 
 const downloads = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-downloads-"));
-const context = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "e2e-profile-")), {
+// The profile's own download folder, so Chrome behaves as it does for a user (real names, and a
+// " (1)" copy when a name is taken) without touching anyone's Downloads folder.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-profile-"));
+fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+fs.writeFileSync(
+  path.join(profile, "Default", "Preferences"),
+  JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false, directory_upgrade: true } }),
+);
+const context = await chromium.launchPersistentContext(profile, {
   channel: "chromium",
   headless: !process.env.HEADED,
   acceptDownloads: true,
@@ -96,9 +104,9 @@ const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("servi
 check("extension loads with the fixed ID", worker.url().startsWith(`chrome-extension://${EXT_ID}/`), worker.url());
 
 const page = await context.newPage();
-// Save downloads under their real names (Playwright otherwise renames them to GUIDs).
+// Hand downloads back to Chrome's normal handling (Playwright otherwise renames them to GUIDs).
 const cdp = await context.newCDPSession(page);
-await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
 
 const popup = await context.newPage();
 const popupUrl = `chrome-extension://${EXT_ID}/popup/popup.html`;
@@ -160,6 +168,30 @@ await api("PUT", "/active-tender", { token, body: { tender_id: tender.id } });
 await popup.locator("#log li.skipped").getByRole("button", { name: "Retry" }).click();
 const afterRetry = await waitFor("BOQ attached", async () => ((await files()).files.some((x) => x.filename === "BOQ_E2E.pdf") ? true : null));
 check("Retry sends it once a tender is active", Boolean(afterRetry));
+
+// Every NIC tender lists the same notice name, so Chrome saves the second tender's copy as
+// "NIT_E2E (1).pdf". It should arrive under the name the portal listed.
+const refB = `${ref}_B`;
+await api("POST", "/ingest/tenders", {
+  headers: { "X-Runner-Token": RUNNER_TOKEN },
+  body: { source: "jharkhand", records: [{ portal: "jharkhand", portal_ref: refB, title: `E2E tender ${refB}`, expected_documents: ["NIT_E2E.pdf"] }] },
+});
+const tenderB = (await api("GET", `/tenders?q=${refB}`, { token })).items[0];
+await api("PATCH", `/tenders/${tenderB.id}/status`, { token, body: { status: "shortlisted" } });
+await api("PUT", "/active-tender", { token, body: { tender_id: tenderB.id } });
+const portalB = await serve(18767, { "NIT_E2E.pdf": "%PDF-1.4 NIT for tender B" });
+await download("http://localhost:18767/", "NIT_E2E_pdf");
+const filesB = await waitFor("B's notice attached", async () => {
+  const f = await api("GET", `/tenders/${tenderB.id}/files`, { token });
+  return f.files.length > 0 ? f : null;
+});
+check("Chrome saved the second notice as a (1) copy", fs.readdirSync(downloads).includes("NIT_E2E (1).pdf"), fs.readdirSync(downloads).join(" | "));
+check(
+  "a (1) copy is sent under the portal's listed name",
+  filesB?.files.map((f) => f.filename).join() === "NIT_E2E.pdf" && filesB.expected[0].received === true,
+  filesB?.files.map((f) => f.filename).join(),
+);
+portalB.close();
 
 // A send that died with the worker (Chrome stops idle workers) must come back as retryable.
 // Plant a stuck "sending" entry, stop the worker the way Chrome does, then open the popup,

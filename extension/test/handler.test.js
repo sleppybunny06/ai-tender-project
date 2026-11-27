@@ -99,13 +99,20 @@ describe("handleDownload", () => {
     assert.equal(log.entries.length, 0);
   });
 
-  it("sends a portal download to the active tender under its clean name", async () => {
+  it("sends a browser copy under the portal's listed name", async () => {
     const out = await handleDownload(download(), deps);
     assert.equal(out.status, "sent");
     assert.equal(out.tenderTitle, "Boundary wall, Ranchi");
     assert.deepEqual(server.uploads, [{ tenderId: "t1", name: "Tendernotice_1.pdf", text: "bytes of C:\\Users\\me\\Downloads\\Tendernotice_1 (1).pdf" }]);
     assert.equal(log.entries[0].status, "sent");
     assert.equal(log.entries[0].filename, "Tendernotice_1.pdf");
+  });
+
+  it("keeps the saved name when the tender lists no matching document", async () => {
+    server.active = { ...ACTIVE, expected_documents: [] };
+    const out = await handleDownload(download(), deps);
+    assert.equal(out.status, "sent");
+    assert.equal(server.uploads[0].name, "Tendernotice_1 (1).pdf");
   });
 
   it("skips, without reading the file, when no tender is active", async () => {
