@@ -52,6 +52,11 @@ class User(TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String(20), default="member", server_default="member")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The tender the Chrome extension sends downloads to (plan 4). Expired means unset.
+    active_tender_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenders.id", name="fk_users_active_tender_id", ondelete="SET NULL")
+    )
+    active_tender_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Tender(TimestampMixin, Base):

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     storage_bucket: str = "tender-files"
     max_upload_bytes: int = 26_214_400  # 25 MB
     storage_quota_bytes: int = 1_073_741_824  # Supabase free tier: 1 GB
+    # Chrome extension (plan 4)
+    active_tender_minutes: int = 30
 
 
 @lru_cache
