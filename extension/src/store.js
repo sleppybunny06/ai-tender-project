@@ -2,6 +2,7 @@
 // portal domains and the log of files sent.
 
 import { DEFAULT_BACKEND_URL, DEFAULT_PORTAL_DOMAINS } from "./config.js";
+import { recoverInterrupted } from "./handler.js";
 
 const LOG_LIMIT = 50;
 const area = () => chrome.storage.local;
@@ -35,4 +36,9 @@ export const log = {
   update: (id, patch) =>
     serial(async () => area().set({ log: (await read("log", [])).map((e) => (e.id === id ? { ...e, ...patch } : e)) })),
   clear: () => serial(() => area().remove("log")),
+  recover: (now, olderThanMs) =>
+    serial(async () => {
+      const recovered = recoverInterrupted(await read("log", []), now, olderThanMs);
+      if (recovered) await area().set({ log: recovered });
+    }),
 };

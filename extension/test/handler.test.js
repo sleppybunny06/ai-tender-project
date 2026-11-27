@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 import { createClient } from "../src/api.js";
 import { DEFAULT_PORTAL_DOMAINS, RETRY_DELAY_MS } from "../src/config.js";
 import { FILE_ACCESS_HELP } from "../src/files.js";
-import { NO_ACTIVE_TENDER, handleDownload, retryEntry } from "../src/handler.js";
+import { INTERRUPTED, NO_ACTIVE_TENDER, handleDownload, recoverInterrupted, retryEntry } from "../src/handler.js";
 
 const BASE = "https://api.example.com";
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -192,5 +192,51 @@ describe("retryEntry", () => {
     assert.equal(log.entries.length, 1);
     assert.equal(log.entries[0].status, "sent");
     assert.equal(log.entries[0].at, 2_000);
+  });
+
+  it("never sends a file meant for one tender to another tender", async () => {
+    deps.readFile = async () => {
+      throw new Error(FILE_ACCESS_HELP);
+    };
+    const first = await handleDownload(download(), deps);
+    assert.equal(first.status, "failed");
+    assert.equal(first.tenderId, "t1");
+    server.active = { ...ACTIVE, tender_id: "t2", title: "Road repair" };
+    deps.readFile = async () => new Blob(["x"]);
+    const again = await retryEntry(first, deps);
+    assert.equal(server.uploads.length, 0);
+    assert.equal(again.status, "failed");
+    assert.equal(again.tenderId, "t1");
+    assert.equal(again.tenderTitle, "Boundary wall, Ranchi");
+    assert.equal(again.message, 'This file was for "Boundary wall, Ranchi". Click Get documents on that tender, then retry.');
+  });
+
+  it("resends a failed entry to its own tender once that tender is active again", async () => {
+    deps.readFile = async () => {
+      throw new Error(FILE_ACCESS_HELP);
+    };
+    const first = await handleDownload(download(), deps);
+    deps.readFile = async () => new Blob(["x"]);
+    const again = await retryEntry(first, deps);
+    assert.equal(again.status, "sent");
+    assert.deepEqual(server.uploads.map((u) => u.tenderId), ["t1"]);
+  });
+});
+
+describe("recoverInterrupted", () => {
+  const entry = (id, status, at) => ({ id, status, at, message: null });
+
+  it("marks sends that never finished as failed, so they can be retried", () => {
+    const now = 10 * 60_000;
+    const out = recoverInterrupted(
+      [entry("old", "sending", now - 3 * 60_000), entry("fresh", "sending", now - 30_000), entry("done", "sent", 0)],
+      now,
+    );
+    assert.deepEqual(out.map((e) => [e.id, e.status]), [["old", "failed"], ["fresh", "sending"], ["done", "sent"]]);
+    assert.equal(out[0].message, INTERRUPTED);
+  });
+
+  it("returns null when nothing changed", () => {
+    assert.equal(recoverInterrupted([entry("done", "sent", 0)], 10 * 60_000), null);
   });
 });

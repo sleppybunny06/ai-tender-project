@@ -33,7 +33,10 @@ under **Portal sites** in the popup. Downloads from anywhere else are ignored.
 
 If no tender is collecting when a download finishes, the file is listed as **Not sent**. Click
 **Get documents** in the app, then **Retry** in the popup. Files that failed for another reason
-(server asleep, file access off, signed out) can be retried the same way.
+(server asleep, file access off, signed out, Chrome stopping the extension mid-send) can be
+retried the same way. A file that already belongs to a tender is only ever retried to that
+tender: if another tender is collecting by then, the popup asks you to click **Get documents** on
+the right one first.
 
 If Chrome saved a second copy as `Tendernotice_1 (1).pdf`, it is sent as `Tendernotice_1.pdf`, so
 it still matches the document name the portal listed. The same file sent twice is stored once.

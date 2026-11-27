@@ -157,3 +157,14 @@ describe("other calls", () => {
     assert.equal(storage.peek(), null);
   });
 });
+
+describe("timeouts", () => {
+  it("turn a request that hangs (a sleeping server) into ApiError 0", { timeout: 2000 }, async () => {
+    const fetchFn = (url, init) =>
+      new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new DOMException("timed out", "TimeoutError"))));
+    await assert.rejects(createClient({ storage: signedIn(), fetchFn, timeoutMs: 20 }).getActiveTender(), {
+      status: 0,
+      message: "The server is waking up or unreachable.",
+    });
+  });
+});

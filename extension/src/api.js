@@ -23,10 +23,14 @@ async function errorFrom(response) {
  * storage: { getSession(), setSession(session), clearSession() }
  * session: { baseUrl, email, accessToken, refreshToken }
  */
-export function createClient({ storage, fetchFn = fetch }) {
+// Chrome stops an extension's service worker when a fetch takes over 30 s to answer, and a
+// sleeping free-tier backend can hold a request that long. Give up first, so the caller's retry runs.
+const REQUEST_TIMEOUT_MS = 25_000;
+
+export function createClient({ storage, fetchFn = fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
   async function send(url, init) {
     try {
-      return await fetchFn(url, init);
+      return await fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     } catch {
       throw new ApiError(0, UNREACHABLE);
     }

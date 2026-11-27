@@ -161,7 +161,23 @@ await popup.locator("#log li.skipped").getByRole("button", { name: "Retry" }).cl
 const afterRetry = await waitFor("BOQ attached", async () => ((await files()).files.some((x) => x.filename === "BOQ_E2E.pdf") ? true : null));
 check("Retry sends it once a tender is active", Boolean(afterRetry));
 
+// A send that died with the worker (Chrome stops idle workers) must come back as retryable.
+// Plant a stuck "sending" entry, stop the worker the way Chrome does, then open the popup,
+// which wakes a fresh worker.
 await api("DELETE", "/active-tender", { token });
+await popup.evaluate(async () => {
+  const { log = [] } = await chrome.storage.local.get("log");
+  const stuck = { id: "stuck-1", downloadId: 99, path: "C:\\x\\Stuck.pdf", filename: "Stuck.pdf", tenderId: null, tenderTitle: null, status: "sending", message: null, at: Date.now() };
+  await chrome.storage.local.set({ log: [stuck, ...log] });
+});
+const devtools = await context.newCDPSession(popup);
+await devtools.send("ServiceWorker.enable");
+await devtools.send("ServiceWorker.stopAllWorkers");
+await popup.reload(); // opening the popup wakes the fresh worker, as it would for a user
+const stuckRow = popup.locator("#log li.failed").filter({ hasText: "Stuck.pdf" });
+await stuckRow.waitFor({ timeout: 10_000 }).catch(() => {});
+check("a send interrupted by a worker restart becomes retryable", (await stuckRow.count()) === 1 && (await stuckRow.innerText()).includes("Interrupted"));
+
 await context.close();
 portal.close();
 elsewhere.close();
