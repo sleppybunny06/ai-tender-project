@@ -53,7 +53,7 @@ describe("ChecklistPanel", () => {
       ]),
     );
     renderWithSWR(<ChecklistPanel tenderId="t1" />);
-    expect(await screen.findByText("3 present · 2 missing · 1 not applicable · 0 to arrange")).toBeInTheDocument();
+    expect(await screen.findByText("2 present · 1 suggested · 2 missing · 1 not applicable · 0 to arrange")).toBeInTheDocument();
     const [gst, missing, years, title, removed, na] = within(screen.getByRole("list", { name: "Required documents" })).getAllByRole("listitem");
     expect(gst).toHaveTextContent("Present");
     expect(gst).toHaveTextContent("GST registration");
@@ -66,6 +66,8 @@ describe("ChecklistPanel", () => {
     expect(within(missing).getByText("7. Valid labour licence.")).toBeInTheDocument();
     expect(years).toHaveTextContent("3 years asked, 2 in the library");
     expect(title).toHaveTextContent("matched by title — check");
+    expect(within(title).getByText("Suggested")).toBeInTheDocument();
+    expect(within(title).queryByText("Present")).not.toBeInTheDocument();
     expect(title).toHaveTextContent("Check");
     expect(removed).toHaveTextContent("The chosen file was removed");
     expect(na).toHaveTextContent("Not applicable");
@@ -150,5 +152,40 @@ describe("ChecklistPanel", () => {
     );
     expect(await screen.findByText("No required documents found yet. Read the documents, or add one.")).toBeInTheDocument();
     expect(await screen.findByText("1 present · 0 missing · 0 not applicable · 0 to arrange")).toBeInTheDocument();
+  });
+
+  it("edit_required_document_patches", async () => {
+    let body: unknown = null;
+    serve(checklist([checklistEntry({ item: oem, status: "missing", document: null, match: null })]));
+    server.use(
+      http.patch(backend("tenders/t1/items/r5"), async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ ...oem, text: "OEM authorisation letter", doc_type: "Other", needs_review: false });
+      }),
+    );
+    renderWithSWR(<ChecklistPanel tenderId="t1" />);
+    const list = await screen.findByRole("list", { name: "Required documents" });
+    await userEvent.click(within(list).getByRole("button", { name: "Edit" }));
+    const text = within(list).getByRole("textbox", { name: "Edit requirement" });
+    await userEvent.clear(text);
+    await userEvent.type(text, "OEM authorisation letter");
+    const type = within(list).getByRole("combobox", { name: "Edit document type" });
+    await waitFor(() => expect(within(type).getAllByRole("option").length).toBe(4));
+    await userEvent.selectOptions(type, "ISO certificate");
+    await userEvent.click(within(list).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(body).toEqual({ text: "OEM authorisation letter", doc_type: "ISO certificate" }));
+  });
+
+  it("remove_required_document_asks_then_deletes", async () => {
+    let deleted = 0;
+    serve(checklist([checklistEntry({ item: labour, status: "missing", document: null, match: null })]), checklist([]));
+    server.use(http.delete(backend("tenders/t1/items/r3"), () => (deleted++, new HttpResponse(null, { status: 204 }))));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    renderWithSWR(<ChecklistPanel tenderId="t1" />);
+    const list = await screen.findByRole("list", { name: "Required documents" });
+    await userEvent.click(within(list).getByRole("button", { name: "Remove" }));
+    expect(confirm).toHaveBeenCalledWith("Remove this requirement? It stays on record.");
+    await waitFor(() => expect(deleted).toBe(1));
+    expect(await screen.findByText("No required documents found yet. Read the documents, or add one.")).toBeInTheDocument();
   });
 });

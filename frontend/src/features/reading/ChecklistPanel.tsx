@@ -36,8 +36,33 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [docType, setDocType] = useState("Other");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState("");
+  const [draftType, setDraftType] = useState("Other");
   const textId = useId();
   const typeId = useId();
+
+  async function run(action: () => Promise<unknown>) {
+    setProblem(null);
+    try {
+      await action();
+      await mutate();
+      return true;
+    } catch (e) {
+      setProblem((e as ApiError).detail);
+      return false;
+    }
+  }
+
+  async function saveEdit(entry: ChecklistEntry) {
+    const body = { text: draftText.trim(), doc_type: draftType };
+    if (await run(() => apiSend("PATCH", `${base}/items/${encodeURIComponent(entry.item.id)}`, body))) setEditing(null);
+  }
+
+  async function remove(entry: ChecklistEntry) {
+    if (!window.confirm("Remove this requirement? It stays on record.")) return;
+    await run(() => apiSend("DELETE", `${base}/items/${encodeURIComponent(entry.item.id)}`));
+  }
 
   async function choose(entry: ChecklistEntry, value: string) {
     setProblem(null);
@@ -75,13 +100,17 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
 
   if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
 
+  // A title match is only a suggestion until someone confirms it (it counts apart from "present").
+  const isSuggestion = (e: ChecklistEntry) => e.status === "present" && e.match === "title";
+  const suggested = data ? data.entries.filter(isSuggestion).length : 0;
+
   return (
     <Card className="space-y-6 sm:p-7">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <Eyebrow as="h2">Document checklist</Eyebrow>
         {data && (
           <p className="text-[13px] text-ink-2">
-            {`${data.counts.present} present · ${data.counts.missing} missing · ${data.counts.not_applicable} not applicable · ${data.counts.will_arrange} to arrange`}
+            {`${data.counts.present - suggested} present${suggested ? ` · ${suggested} suggested` : ""} · ${data.counts.missing} missing · ${data.counts.not_applicable} not applicable · ${data.counts.will_arrange} to arrange`}
           </p>
         )}
       </div>
@@ -99,9 +128,34 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
             return (
               <li key={item.id} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_260px]">
                 <div className="min-w-0 space-y-1.5">
-                  <p className="break-words text-[14px] leading-snug text-ink">{item.text}</p>
+                  {editing === item.id ? (
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input aria-label="Edit requirement" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
+                      <Select aria-label="Edit document type" className="sm:w-56" value={draftType} onChange={(e) => setDraftType(e.target.value)}>
+                        {(types ?? [draftType]).map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </Select>
+                      <div className="flex gap-1.5">
+                        <Button size="sm" onClick={() => saveEdit(entry)} disabled={!draftText.trim()}>
+                          Save
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setEditing(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="break-words text-[14px] leading-snug text-ink">{item.text}</p>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={STATUS[entry.status].tone}>{STATUS[entry.status].label}</Badge>
+                    {isSuggestion(entry) ? (
+                      <Badge tone="amber">Suggested</Badge>
+                    ) : (
+                      <Badge tone={STATUS[entry.status].tone}>{STATUS[entry.status].label}</Badge>
+                    )}
                     {item.doc_type && <Badge tone="grey">{item.doc_type}</Badge>}
                     {item.needs_review && <Badge tone="amber">Check</Badge>}
                     <SourceButton file={item.file} page={item.page} snippet={item.snippet} />
@@ -122,19 +176,39 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
                     </p>
                   ))}
                 </div>
-                <Select
-                  aria-label={`Document for ${item.text}`}
-                  className="h-8 w-full text-[13px]"
-                  value={selectValue(entry)}
-                  onChange={(e) => void choose(entry, e.target.value)}
-                >
-                  <option value="auto">Automatic</option>
-                  <option value="not_applicable">Not applicable</option>
-                  <option value="will_arrange">Will be arranged</option>
-                  {[...sameType, ...others].map((d) => (
-                    <option key={d.id} value={`file:${d.id}`}>{`${d.title} (${d.doc_type})`}</option>
-                  ))}
-                </Select>
+                <div className="space-y-2">
+                  <Select
+                    aria-label={`Document for ${item.text}`}
+                    className="h-8 w-full text-[13px]"
+                    value={selectValue(entry)}
+                    onChange={(e) => void choose(entry, e.target.value)}
+                  >
+                    <option value="auto">Automatic</option>
+                    <option value="not_applicable">Not applicable</option>
+                    <option value="will_arrange">Will be arranged</option>
+                    {[...sameType, ...others].map((d) => (
+                      <option key={d.id} value={`file:${d.id}`}>{`${d.title} (${d.doc_type})`}</option>
+                    ))}
+                  </Select>
+                  {editing !== item.id && (
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(item.id);
+                          setDraftText(item.text);
+                          setDraftType(item.doc_type ?? "Other");
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button variant="ghost" size="sm" className="hover:bg-red-50 hover:text-bad" onClick={() => remove(entry)}>
+                        Remove
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </li>
             );
           })}

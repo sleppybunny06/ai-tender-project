@@ -144,21 +144,15 @@ export function ReadingPanel({ tenderId, onChanged, pollMs = 3000 }: { tenderId:
                 <table aria-label="Values found" className={tableClass.table}>
                   <tbody className={tableClass.tbody}>
                     {fields.map((item) => (
-                      <tr key={item.id} className="align-top">
-                        <th scope="row" className="whitespace-nowrap px-4 py-3 text-left text-[13px] font-medium text-ink-2">
-                          {FIELD_LABELS[item.field_key ?? ""] ?? item.field_key}
-                        </th>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium tabular-nums text-ink">{formatItemValue(item)}</span>
-                            {item.differs_from_portal && <Badge tone="amber">Differs from portal</Badge>}
-                            {item.needs_review && <Badge tone="amber">Check</Badge>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <SourceButton file={item.file} page={item.page} snippet={item.snippet} />
-                        </td>
-                      </tr>
+                      <ValueRow
+                        key={item.id}
+                        item={item}
+                        itemUrl={`${base}/items/${encodeURIComponent(item.id)}`}
+                        onSaved={async () => {
+                          await mutate();
+                          onChanged?.(); // a value read from the documents may have filled the tender
+                        }}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -185,6 +179,117 @@ export function ReadingPanel({ tenderId, onChanged, pollMs = 3000 }: { tenderId:
         </>
       )}
     </Card>
+  );
+}
+
+type ValueKind = "money" | "date" | "days";
+
+function valueKind(fieldKey: string | null): ValueKind {
+  if (fieldKey?.endsWith("_at")) return "date";
+  if (fieldKey?.endsWith("_days")) return "days";
+  return "money";
+}
+
+/** The value as the editor shows it: plain rupees, an IST date-time-local string, or a day count. */
+function draftOf(item: ExtractedItem): string {
+  const v = item.value;
+  if (v?.inr !== undefined) return String(Number(v.inr));
+  if (v?.at !== undefined) {
+    const d = new Date(v.at);
+    return Number.isNaN(d.getTime()) ? "" : new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 16);
+  }
+  if (v?.days !== undefined) return String(v.days);
+  return "";
+}
+
+function ValueRow({ item, itemUrl, onSaved }: { item: ExtractedItem; itemUrl: string; onSaved: () => Promise<unknown> }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const label = FIELD_LABELS[item.field_key ?? ""] ?? item.field_key ?? "Value";
+  const kind = valueKind(item.field_key);
+
+  async function run(action: () => Promise<unknown>) {
+    setProblem(null);
+    try {
+      await action();
+      await onSaved();
+      return true;
+    } catch (e) {
+      setProblem((e as ApiError).detail);
+      return false;
+    }
+  }
+
+  async function save() {
+    const value = kind === "money" ? { inr: draft.trim() } : kind === "date" ? { at: draft } : { days: Number(draft) };
+    if (await run(() => apiSend("PATCH", itemUrl, { value }))) setEditing(false);
+  }
+
+  async function remove() {
+    if (!window.confirm("Remove this value? It stays on record.")) return;
+    await run(() => apiSend("DELETE", itemUrl));
+  }
+
+  return (
+    <tr className="align-top">
+      <th scope="row" className="whitespace-nowrap px-4 py-3 text-left text-[13px] font-medium text-ink-2">
+        {label}
+      </th>
+      <td className="px-4 py-3">
+        {editing ? (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <Input
+              aria-label={`Edit ${label}`}
+              type={kind === "date" ? "datetime-local" : kind === "days" ? "number" : "text"}
+              inputMode={kind === "money" ? "decimal" : undefined}
+              min={kind === "days" ? 0 : undefined}
+              className="sm:w-56"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <div className="flex gap-1.5">
+              <Button size="sm" onClick={save} disabled={!draft.trim()}>
+                Save
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium tabular-nums text-ink">{formatItemValue(item)}</span>
+            {item.differs_from_portal && <Badge tone="amber">Differs from portal</Badge>}
+            {item.needs_review && <Badge tone="amber">Check</Badge>}
+            {item.user_edited && <Badge tone="grey">Edited</Badge>}
+          </div>
+        )}
+        {problem && <p className="mt-1.5 text-[12.5px] text-red-700">{problem}</p>}
+      </td>
+      <td className="px-4 py-3">
+        <SourceButton file={item.file} page={item.page} snippet={item.snippet} />
+      </td>
+      <td className="whitespace-nowrap px-4 py-3 text-right">
+        {!editing && (
+          <div className="flex justify-end gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setDraft(draftOf(item));
+                setEditing(true);
+              }}
+            >
+              Edit
+            </Button>
+            <Button variant="ghost" size="sm" className="hover:bg-red-50 hover:text-bad" onClick={remove}>
+              Remove
+            </Button>
+          </div>
+        )}
+      </td>
+    </tr>
   );
 }
 

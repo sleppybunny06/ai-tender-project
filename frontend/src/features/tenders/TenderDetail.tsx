@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
 import { BackLink, PageBody, PageHeader } from "@/components/page";
 import { Card, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
@@ -46,6 +46,7 @@ const back = <BackLink href="/tenders">Tenders</BackLink>;
 
 export function TenderDetail({ id }: { id: string }) {
   const { data: t, error, mutate } = useSWR<Tender, ApiError>(`tenders/${encodeURIComponent(id)}`, fetcher);
+  const { mutate: mutateKey } = useSWRConfig();
   const [saveError, setSaveError] = useState<string | null>(null);
 
   if (error?.status === 404) {
@@ -149,7 +150,14 @@ export function TenderDetail({ id }: { id: string }) {
             </dl>
           </Card>
 
-          <TenderFilesPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
+          <TenderFilesPanel
+            tenderId={t.id}
+            portal={t.portal}
+            onChanged={() => {
+              void mutate(); // the status may have moved to "Documents received"
+              void mutateKey(`tenders/${encodeURIComponent(t.id)}/analysis`); // reading may have started by itself
+            }}
+          />
         </div>
 
         <ReadingPanel tenderId={t.id} onChanged={() => mutate()} />

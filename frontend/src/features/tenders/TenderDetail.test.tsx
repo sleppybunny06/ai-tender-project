@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
-import { tender, tenderFiles } from "@/test/fixtures";
+import { analysis, reading, tender, tenderFile, tenderFiles } from "@/test/fixtures";
 import { server } from "@/test/msw";
 import { backend, renderWithSWR } from "@/test/render";
 import { TenderDetail } from "./TenderDetail";
@@ -94,5 +94,23 @@ describe("TenderDetail", () => {
     renderWithSWR(<TenderDetail id="nope" />);
     expect(await screen.findByText("Tender not found.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to tenders" })).toHaveAttribute("href", "/tenders");
+  });
+
+  it("refreshes_the_reading_after_an_upload", async () => {
+    serve(tender({ expected_documents: [] }));
+    let uploaded = false;
+    server.use(
+      http.get(backend("tenders/t1/analysis"), () =>
+        HttpResponse.json(reading({ analysis: uploaded ? analysis({ status: "queued", finished_at: null }) : null, files: [] })),
+      ),
+      http.post(backend("tenders/t1/files"), () => {
+        uploaded = true;
+        return HttpResponse.json({ attached: [tenderFile()], rejected: [], skipped: [] });
+      }),
+    );
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByText("The documents have not been read yet.")).toBeInTheDocument();
+    await userEvent.upload(screen.getByLabelText("Choose files"), new File(["%PDF-1.7"], "NIT.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("Waiting to start…")).toBeInTheDocument();
   });
 });

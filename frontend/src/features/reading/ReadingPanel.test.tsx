@@ -214,4 +214,52 @@ describe("ReadingPanel", () => {
     expect(await screen.findByText(/^Read on/)).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
   });
+
+  it("edit_value_patches_and_refreshes_the_tender", async () => {
+    const bodies: unknown[] = [];
+    serveReading(reading({ items: [emd, closing, validity] }));
+    server.use(
+      http.patch(backend("tenders/t1/items/:id"), async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(emd);
+      }),
+    );
+    const onChanged = renderPanel();
+    const table = await screen.findByRole("table", { name: "Values found" });
+    await userEvent.click(within(within(table).getByRole("row", { name: /EMD/ })).getByRole("button", { name: "Edit" }));
+    const amount = within(table).getByRole("textbox", { name: "Edit EMD" });
+    expect(amount).toHaveValue("120000");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "1,50,000");
+    await userEvent.click(within(table).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies).toEqual([{ value: { inr: "1,50,000" } }]));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+
+    await userEvent.click(within(within(table).getByRole("row", { name: /Bid closing/ })).getByRole("button", { name: "Edit" }));
+    const when = within(table).getByLabelText("Edit Bid closing");
+    expect(when).toHaveValue("2026-12-05T15:00");
+    await userEvent.clear(when);
+    await userEvent.type(when, "2026-12-06T17:00");
+    await userEvent.click(within(table).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies[1]).toEqual({ value: { at: "2026-12-06T17:00" } }));
+
+    await userEvent.click(within(within(table).getByRole("row", { name: /Bid validity/ })).getByRole("button", { name: "Edit" }));
+    const days = within(table).getByRole("spinbutton", { name: "Edit Bid validity" });
+    await userEvent.clear(days);
+    await userEvent.type(days, "120");
+    await userEvent.click(within(table).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies[2]).toEqual({ value: { days: 120 } }));
+  });
+
+  it("remove_value_asks_then_deletes", async () => {
+    let deleted = 0;
+    serveReading(reading({ items: [emd] }));
+    server.use(http.delete(backend("tenders/t1/items/e1"), () => (deleted++, new HttpResponse(null, { status: 204 }))));
+    vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    renderPanel();
+    const table = await screen.findByRole("table", { name: "Values found" });
+    await userEvent.click(within(table).getByRole("button", { name: "Remove" }));
+    expect(window.confirm).toHaveBeenCalledWith("Remove this value? It stays on record.");
+    await waitFor(() => expect(deleted).toBe(1));
+  });
 });
