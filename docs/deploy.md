@@ -144,10 +144,27 @@ Windows PC in India instead:
 
    It prints one line per portal and exits with code 0 on success, 1 if any portal failed.
    Failures are also reported to the backend and appear on the status screen.
-3. Schedule it with Task Scheduler at 07:00 and 16:00: action
-   `C:\TenderRunner\.venv\Scripts\python.exe`, arguments
-   `-m sources.runner_cli --api https://<your-backend> --sources cppp jharkhand`, start in
-   `C:\TenderRunner`, and set `RUNNER_TOKEN` as a user environment variable.
+3. Schedule it. With a full checkout, `backend/dev/run-crawl.ps1` does everything: it reads the
+   token from `$env:RUNNER_TOKEN` or `private-data/deploy-secrets.txt`, wakes the backend, runs
+   all three portals and logs to `private-data/runner-logs/` (kept 30 days). Check it first
+   without crawling:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File backend\dev\run-crawl.ps1 -Check
+   ```
+   Then register the task, which runs daily at 07:00 and 16:00, wakes the PC when plugged in, and
+   catches up after a missed time:
+   ```powershell
+   $s = "C:\path\to\ai-tender-project\backend\dev\run-crawl.ps1"
+   $a = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$s`""
+   $t = @((New-ScheduledTaskTrigger -Daily -At 07:00), (New-ScheduledTaskTrigger -Daily -At 16:00))
+   $o = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew
+   Register-ScheduledTask -TaskName "Tender Desk crawl" -Action $a -Trigger $t -Settings $o
+   ```
+   It runs only while that Windows user is signed in (no stored password). The PC must be on,
+   or able to wake, at those times.
+
+**In use (2026-11-27):** task "Tender Desk crawl" on the developer's PC, against
+https://tender-api-9erm.onrender.com.
 
 ## Deploy the frontend (Cloudflare)
 
