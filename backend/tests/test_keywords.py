@@ -142,3 +142,30 @@ def test_cli_has_seed_keywords_command():
     from app import cli
 
     assert "seed-keywords" in cli.build_parser().format_help()
+
+
+def test_create_admin_prompts_for_hidden_password_when_not_given(monkeypatch):
+    from app import cli
+
+    answers = iter(["Strong-pass-123", "Strong-pass-123"])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
+    created = {}
+
+    async def fake_create(email, name, password):
+        created.update(email=email, name=name, password=password)
+        return email
+
+    monkeypatch.setattr(cli, "create_admin", fake_create)
+    cli.main(["create-admin", "--email", "me@company.in", "--name", "Me"])
+    assert created == {"email": "me@company.in", "name": "Me", "password": "Strong-pass-123"}
+
+
+def test_create_admin_prompt_rejects_mismatch(monkeypatch):
+    import pytest
+
+    from app import cli
+
+    answers = iter(["Strong-pass-123", "Other-pass-456"])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": next(answers))
+    with pytest.raises(SystemExit, match="did not match"):
+        cli.main(["create-admin", "--email", "me@company.in", "--name", "Me"])

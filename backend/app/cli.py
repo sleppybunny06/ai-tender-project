@@ -1,11 +1,12 @@
 """Admin command line.
 
-    python -m app.cli create-admin --email E --name N --password P
+    python -m app.cli create-admin --email E --name N    # asks for the password, hidden
     python -m app.cli seed-keywords      # add the company's starting keywords to the watch list
 """
 
 import argparse
 import asyncio
+import getpass
 import sys
 import uuid
 
@@ -65,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("create-admin", help="create an admin user")
     p.add_argument("--email", required=True)
     p.add_argument("--name", required=True)
-    p.add_argument("--password", required=True)
+    p.add_argument("--password", help="omit to be asked for it with hidden typing (keeps it out of shell history)")
     sub.add_parser("seed-keywords", help="add the company's starting keywords to the watch list (safe to re-run)")
     return parser
 
@@ -75,6 +76,10 @@ def main(argv: list[str] | None = None) -> None:
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     if args.command == "create-admin":
+        if args.password is None:
+            args.password = getpass.getpass("Password (at least 10 characters): ")
+            if getpass.getpass("Repeat password: ") != args.password:
+                raise SystemExit("passwords did not match")
         if len(args.password) < 10:
             raise SystemExit("password must be at least 10 characters")
         print("created admin", asyncio.run(create_admin(args.email, args.name, args.password)))

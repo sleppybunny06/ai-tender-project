@@ -52,9 +52,11 @@ the Supabase database:
 
 ```powershell
 cd backend
-$env:DATABASE_URL = "<the same DATABASE_URL as the backend>"
-.\.venv\Scripts\python -m app.cli create-admin --email you@company.com --name "Your Name" --password "<at least 10 characters>"
+# DATABASE_URL comes from backend/.env (git-ignored), or set $env:DATABASE_URL first.
+.\.venv\Scripts\python -m app.cli create-admin --email you@company.com --name "Your Name"
 ```
+
+It asks for the password twice with hidden typing, so it never lands in your shell history.
 
 That admin then adds the other users through the app (`POST /users`). There is no
 public sign-up.
@@ -93,7 +95,11 @@ instead (see "Local runner").
 | Date | Host / region | gem | gem_data | cppp | jharkhand |
 | --- | --- | --- | --- | --- | --- |
 | 2026-11-24 | Dev PC in India (baseline, Docker) | ✅ | ✅ | ✅ | ✅ |
-| | Render / Railway (Singapore) — to fill in after first deploy | | | | |
+| 2026-11-26 | Render, Singapore (tender-api) | ❌ connect refused | ❌ | ❌ connect refused | ❌ connect refused |
+
+**Result:** the portals refuse connections from outside India (tested twice). The hosted
+backend runs with `CRAWL_MODE_GEM/CPPP/JHARKHAND=runner`; crawls come from the local runner on a
+PC in India (below).
 
 ## Scheduled crawls (GitHub Actions)
 
