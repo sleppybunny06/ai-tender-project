@@ -23,7 +23,8 @@ const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 type Tokens = { access_token: string; refresh_token: string };
 
 export function backendUrl(path: string): string {
-  const base = process.env.BACKEND_URL;
+  // Strip a byte-order mark and whitespace: Windows tools can add them when the value is piped in.
+  const base = process.env.BACKEND_URL?.replace(/^﻿/, "").trim();
   if (!base) throw new Error("BACKEND_URL is not set");
   return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }
@@ -44,6 +45,13 @@ export function setSessionCookies(res: NextResponse, tokens: Tokens): void {
 export function clearSessionCookies(res: NextResponse): void {
   res.cookies.set(ACCESS_COOKIE, "", cookieOptions(0));
   res.cookies.set(REFRESH_COOKIE, "", cookieOptions(0));
+}
+
+/** Record why the backend couldn't be reached (visible in `wrangler tail` / Cloudflare logs). No secrets. */
+export function logUnreachable(where: string, err: unknown): void {
+  const e = err instanceof Error ? err : new Error(String(err));
+  const cause = e.cause instanceof Error ? ` (cause: ${e.cause.name}: ${e.cause.message})` : "";
+  console.error(`[backend unreachable] ${where}: ${e.name}: ${e.message}${cause}`);
 }
 
 export function detail(status: number, message: string, init: ResponseInit = {}): NextResponse {
@@ -109,7 +117,13 @@ export async function forward(req: NextRequest, path: string[]): Promise<NextRes
   const refresh = req.cookies.get(REFRESH_COOKIE)?.value;
   if (!access && !refresh) return detail(401, "not logged in");
 
-  const url = backendUrl(path.map(encodeURIComponent).join("/") + req.nextUrl.search);
+  let url: string;
+  try {
+    url = backendUrl(path.map(encodeURIComponent).join("/") + req.nextUrl.search);
+  } catch (err) {
+    logUnreachable("proxy config", err);
+    return detail(502, UNREACHABLE);
+  }
   const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
   const send = (token: string) => {
     const headers = new Headers({ authorization: `Bearer ${token}` });
@@ -138,7 +152,8 @@ export async function forward(req: NextRequest, path: string[]): Promise<NextRes
     const out = await relay(res);
     if (renewed) setSessionCookies(out, renewed);
     return out;
-  } catch {
+  } catch (err) {
+    logUnreachable(`proxy ${req.method} /${path[0]}`, err);
     return detail(502, UNREACHABLE);
   }
 }

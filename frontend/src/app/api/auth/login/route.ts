@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { UNREACHABLE, backendUrl, csrfCheck, detail, setSessionCookies } from "@/lib/backend.server";
+import { UNREACHABLE, backendUrl, csrfCheck, detail, logUnreachable, setSessionCookies } from "@/lib/backend.server";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       redirect: "manual",
       signal: AbortSignal.timeout(60_000),
     });
-  } catch {
+  } catch (err) {
+    logUnreachable("login", err);
     return detail(502, UNREACHABLE);
   }
   if (!res.ok) {

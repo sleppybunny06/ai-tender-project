@@ -159,17 +159,25 @@ commercial use.
    npm install
    npx wrangler login
    ```
-2. Point it at the backend. This value is server-side only and never reaches the browser:
-   ```powershell
-   npx wrangler secret put BACKEND_URL
-   ```
-   Enter the backend URL, e.g. `https://tender-api.onrender.com`.
-3. Deploy:
+2. Deploy:
    ```powershell
    npm run deploy
    ```
-   Wrangler prints the Worker URL (`https://tender-app.<account>.workers.dev`). Add a custom
-   domain in the Cloudflare dashboard if you want one.
+   The first deploy on a new Cloudflare account asks for a `workers.dev` subdomain (once per
+   account). Wrangler then prints the Worker URL (`https://tender-app.<subdomain>.workers.dev`).
+   A new subdomain can take a few minutes before it serves. Add a custom domain in the
+   Cloudflare dashboard if you want one.
+3. Point it at the backend. This value is server-side only and never reaches the browser.
+   Put it in a small JSON file, e.g. `secrets.json` containing
+   `{ "BACKEND_URL": "https://tender-api-xxxx.onrender.com" }`, then:
+   ```powershell
+   npx wrangler secret bulk secrets.json
+   ```
+   Don't pipe the value into `wrangler secret put` from Windows PowerShell 5.1: it adds an
+   invisible byte-order mark that breaks the URL. The app now strips one, but the file is cleaner.
+
+**Live (2026-11-27):** https://tender-app.tender-desk.workers.dev → backend
+https://tender-api-9erm.onrender.com.
 4. **CORS:** not needed for the web app. The browser only talks to the Worker, and the
    Worker calls the backend server-to-server. Add the Worker's origin to the backend's
    `CORS_ORIGINS` only when something in the browser calls the backend directly; the

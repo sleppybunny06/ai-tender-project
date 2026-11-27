@@ -9,5 +9,5 @@
     "binding": "ASSETS"
   },
   "observability": { "enabled": true }
-  // BACKEND_URL is set with `npx wrangler secret put BACKEND_URL` (see docs/deploy.md).
+  // BACKEND_URL is set with `npx wrangler secret bulk secrets.json` (see docs/deploy.md).
 }

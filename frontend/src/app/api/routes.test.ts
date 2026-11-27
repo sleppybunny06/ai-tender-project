@@ -53,6 +53,12 @@ describe("backendUrl", () => {
     process.env.BACKEND_URL = `${BACKEND}/`;
     expect(backendUrl("/auth/me")).toBe(`${BACKEND}/auth/me`);
   });
+  it("ignores a byte-order mark or stray whitespace around BACKEND_URL", () => {
+    // Seen live: Windows PowerShell 5.1 piped the secret with a leading U+FEFF, breaking every request.
+    process.env.BACKEND_URL = `﻿ ${BACKEND}/ \n`;
+    expect(backendUrl("auth/login")).toBe(`${BACKEND}/auth/login`);
+  });
+
   it("throws when BACKEND_URL is unset", () => {
     delete process.env.BACKEND_URL;
     expect(() => backendUrl("x")).toThrow();
@@ -108,6 +114,20 @@ describe("login", () => {
     replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
     await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "x-forwarded-for": "198.51.100.9, 10.0.0.1" }, body: "{}" }));
     expect(new Headers(calls[1].init.headers).get("x-forwarded-for")).toBe("198.51.100.9");
+  });
+
+  it("logs why the backend was unreachable (for Cloudflare logs), without tokens", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    replies.push(new TypeError("fetch failed: connect ECONNREFUSED"));
+    await login(req("/api/auth/login", { method: "POST", headers: CSRF, body: JSON.stringify({ email: "a@b.c", password: "secret-pw" }) }));
+    expect(spy).toHaveBeenCalled();
+    const logged = spy.mock.calls.flat().join(" ");
+    expect(logged).toContain("ECONNREFUSED");
+    expect(logged).not.toContain("secret-pw");
+    spy.mockClear();
+    delete process.env.BACKEND_URL;
+    await GET(req("/api/backend/tenders", { cookies: { ta_access: "A1" } }), ctx("tenders"));
+    expect(spy.mock.calls.flat().join(" ")).toContain("BACKEND_URL");
   });
 
   it("login_requires_csrf_header", async () => {
