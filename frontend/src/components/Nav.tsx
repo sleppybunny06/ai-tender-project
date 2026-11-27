@@ -10,6 +10,8 @@ const LINKS = [
   { href: "/tenders", label: "Tenders" },
   { href: "/tenders/new", label: "Add tender" },
   { href: "/settings/watchlist", label: "Watch list" },
+  { href: "/library", label: "Company documents" },
+  { href: "/company", label: "Company profile" },
   { href: "/status", label: "Crawl status" },
 ];
 

@@ -1,4 +1,4 @@
-import type { Tender, TenderFile, TenderFiles } from "@/lib/types";
+import type { LibraryDocument, Tender, TenderFile, TenderFiles } from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -53,3 +53,29 @@ export function tenderFile(overrides: Partial<TenderFile> = {}): TenderFile {
 }
 
 export const tenderFiles = (overrides: Partial<TenderFiles> = {}): TenderFiles => ({ files: [], expected: [], unexpected: [], ...overrides });
+
+export function libraryDoc(overrides: Partial<LibraryDocument> = {}): LibraryDocument {
+  return {
+    id: "d1",
+    doc_type: "GST certificate",
+    title: "GST registration",
+    filename: "GST.pdf",
+    stored_file_id: "s9",
+    size: 180_000,
+    valid_from: "2026-04-01",
+    valid_until: "2031-03-31",
+    year: null,
+    notes: null,
+    expired: false,
+    expires_soon: false,
+    created_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}
+
+export const usage = (percent: number, level: "ok" | "warn" | "critical" = "ok") => ({
+  used_bytes: Math.round((1_073_741_824 * percent) / 100),
+  quota_bytes: 1_073_741_824,
+  percent,
+  level,
+});

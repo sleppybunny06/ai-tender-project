@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closingLabel, formatBytes, formatInr, formatIst } from "./format";
+import { closingLabel, formatBytes, formatDate, formatInr, formatIst } from "./format";
 import { PORTAL_LABELS, STATUS_LABELS } from "./labels";
 
 // Intl may put a narrow no-break space before "am"/"pm"; compare with plain spaces.
@@ -74,13 +74,27 @@ describe("formatBytes", () => {
     expect(formatBytes(200)).toBe("1 KB");
     expect(formatBytes(250_000)).toBe("244 KB");
     expect(formatBytes(3_355_443)).toBe("3.2 MB");
-    expect(formatBytes(268_435_456)).toBe("256.0 MB");
-    expect(formatBytes(1_073_741_824)).toBe("1.00 GB");
+    expect(formatBytes(3_145_728)).toBe("3 MB");
+    expect(formatBytes(327_155_712)).toBe("312 MB");
+    expect(formatBytes(1_073_741_824)).toBe("1 GB");
+    expect(formatBytes(1_342_177_280)).toBe("1.25 GB");
   });
 
   it("dashes for missing or bad values", () => {
     expect(formatBytes(null)).toBe("—");
     expect(formatBytes(-1)).toBe("—");
     expect(formatBytes(Number.NaN)).toBe("—");
+  });
+});
+
+describe("formatDate", () => {
+  it("formats a calendar date without shifting it", () => {
+    expect(formatDate("2027-03-31")).toBe("31 Mar 2027");
+    expect(formatDate("2026-01-01")).toBe("1 Jan 2026");
+  });
+
+  it("dashes for missing or bad values", () => {
+    expect(formatDate(null)).toBe("—");
+    expect(formatDate("31/03/2027")).toBe("—");
   });
 });

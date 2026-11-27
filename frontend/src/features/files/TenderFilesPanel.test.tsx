@@ -7,6 +7,7 @@ import type { Portal, TenderFiles, UploadResult } from "@/lib/types";
 import { tenderFile, tenderFiles } from "@/test/fixtures";
 import { server } from "@/test/msw";
 import { backend, renderWithSWR } from "@/test/render";
+import { recordUploads } from "@/test/upload";
 import { TenderFilesPanel } from "./TenderFilesPanel";
 
 vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
@@ -21,28 +22,6 @@ function serveList(...responses: TenderFiles[]) {
 function renderPanel(portal: Portal = "jharkhand", onChanged = vi.fn()) {
   renderWithSWR(<TenderFilesPanel tenderId="t1" portal={portal} onChanged={onChanged} />);
   return onChanged;
-}
-
-/** MSW 3 under jsdom never finishes reading a multipart request body, so upload tests record the
- *  FormData and headers handed to fetch (the request still goes through MSW) and the handlers
- *  answer from a queue instead of parsing the body. */
-type SeenUpload = { csrf: string | null; contentType: string | null; kind: string | null; names: string[] };
-function recordUploads(): SeenUpload[] {
-  const seen: SeenUpload[] = [];
-  const realFetch = globalThis.fetch;
-  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    if (init?.body instanceof FormData) {
-      const headers = new Headers(init.headers);
-      seen.push({
-        csrf: headers.get("x-requested-with"),
-        contentType: headers.get("content-type"),
-        kind: init.body.get("kind") as string | null,
-        names: (init.body.getAll("files") as File[]).map((f) => f.name),
-      });
-    }
-    return realFetch(input, init);
-  });
-  return seen;
 }
 
 function answerUploads(...responses: (UploadResult | Response)[]) {
@@ -103,9 +82,9 @@ describe("TenderFilesPanel", () => {
     expect(await screen.findByText("Uploaded 2 files.")).toBeInTheDocument();
     // one request per file, so a big batch never hits the hosting request-size limit; no
     // content-type of our own, so the browser can add the multipart boundary
-    expect(seen).toEqual([
-      { csrf: "tender-app", contentType: null, kind: "extra", names: ["NIT.pdf"] },
-      { csrf: "tender-app", contentType: null, kind: "extra", names: ["BOQ.pdf"] },
+    expect(seen.map(({ csrf, contentType, fields }) => ({ csrf, contentType, fields }))).toEqual([
+      { csrf: "tender-app", contentType: null, fields: { files: "NIT.pdf", kind: "extra" } },
+      { csrf: "tender-app", contentType: null, fields: { files: "BOQ.pdf", kind: "extra" } },
     ]);
     expect(onChanged).toHaveBeenCalled();
     expect(await within(screen.getByRole("list", { name: "Uploaded files" })).findByText("BOQ.xls")).toBeInTheDocument();
@@ -128,7 +107,7 @@ describe("TenderFilesPanel", () => {
     expect(problems).toHaveTextContent("setup.exe: file type not allowed");
     expect(problems).toHaveTextContent("tool.exe (inside pack.zip): file type not allowed");
     expect(await within(screen.getByRole("list", { name: "Uploaded files" })).findByText("NIT.pdf")).toBeInTheDocument();
-    expect(seen.map((u) => u.names)).toEqual([["NIT.pdf"], ["setup.exe"]]);
+    expect(seen.map((u) => u.fields.files)).toEqual(["NIT.pdf", "setup.exe"]);
   });
 
   it("upload_network_failure_shows_message", async () => {

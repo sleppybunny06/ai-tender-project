@@ -131,3 +131,19 @@ export interface StorageUsage {
   percent: number;
   level: "ok" | "warn" | "critical";
 }
+
+export interface LibraryDocument {
+  id: string;
+  doc_type: string;
+  title: string;
+  filename: string;
+  stored_file_id: string;
+  size: number;
+  valid_from: string | null;
+  valid_until: string | null;
+  year: string | null;
+  notes: string | null;
+  expired: boolean;
+  expires_soon: boolean;
+  created_at: string;
+}
