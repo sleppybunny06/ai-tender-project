@@ -209,6 +209,62 @@ Local development needs nothing: with `FILE_STORE=local` files go to `LOCAL_FILE
 **In use (2026-11-27):** bucket `tender-files` on project `qinoukqbssjtvkyxmzxb`; Render
 service `tender-api` builds from `main` (auto-deploy on push).
 
+## Reading documents
+
+The backend reads each tender's documents itself, with open-source tools only. There is no AI
+model, no API key and nothing to run on anyone's PC.
+
+- **How it works.** PDFs are read with PyMuPDF; Excel BOQs with openpyxl (`.xlsx`) and xlrd
+  (`.xls`); Word with python-docx. Pages without usable text (scans, or Hindi typed in an old
+  non-Unicode font such as Kruti Dev, which comes out as junk) go to **Tesseract** OCR, English and
+  Hindi. Rules then find the values, the required documents, the eligibility criteria and the
+  annexures, each with its page and a quote.
+- **When.** Reading starts by itself once every document the portal listed has been uploaded (or on
+  the first upload when the portal listed none). **Read documents** / **Read again** on the tender
+  page starts it by hand. It runs as a `read_tender` job inside the web process; there's nothing
+  else to deploy.
+- **Tesseract in the image.** The Dockerfile installs `tesseract-ocr`, `tesseract-ocr-eng` and
+  `tesseract-ocr-hin` from Debian. To check an image locally:
+  ```powershell
+  docker build -t tender-api-test backend
+  docker run --rm -m 512m --cpus 0.1 -v "${PWD}\backend\dev\ocr_smoke.py:/app/dev/ocr_smoke.py:ro" tender-api-test python -m dev.ocr_smoke
+  ```
+  It prints the languages and the text it read, and exits 1 if anything is missing.
+- **Speed on Render free.** Measured in the production image limited like Render free (512 MB,
+  a tenth of a CPU): a dense full page of scanned text takes about 40 seconds, and Tesseract peaks
+  around 115 MB. A 40-page scan therefore takes about 25 minutes; text PDFs, Excel and Word take
+  seconds. The job runner does one job at a time, so a crawl queued meanwhile waits its turn. OCR runs one page at a time at the lowest priority (`nice -n 19`, one thread), so the
+  app keeps answering while a scan is read; the tender page shows "Reading scanned pages: X of Y".
+  At most 60 scanned pages per file are read (`OCR_MAX_PAGES_PER_FILE`).
+- **Resuming.** Page text is saved after every page, so a restart or a Render sleep resumes where
+  it stopped instead of starting again. The job pings `/health` every 5 minutes while it runs, which
+  keeps the free instance awake.
+- **Text cache.** Extracted text is stored as gzip JSON in the same bucket, under
+  `texts/<first two hex chars>/<sha256>.json.gz`, keyed by the file's hash: a file attached to two
+  tenders is read once, and **Read again** costs almost nothing. It is a few percent of the size
+  of the documents and is not counted by the storage meter.
+- **Optional settings** (defaults are right for Render free):
+
+  | Name | Default | What it does |
+  | --- | --- | --- |
+  | `OCR_LANGUAGES` | `eng+hin` | Tesseract languages |
+  | `OCR_DPI` | `200` | Resolution scanned pages are drawn at |
+  | `OCR_MAX_PAGES_PER_FILE` | `60` | Scanned pages read per file |
+  | `OCR_TIMEOUT_SECONDS` | `180` | A page taking longer is skipped |
+
+  Migration `0004` (the reading tables) runs on the next start.
+
+## Third-party licences
+
+| Component | Licence | Notes |
+| --- | --- | --- |
+| PyMuPDF (MuPDF) | AGPL-3.0 | Used by the backend to read PDFs. The AGPL asks that users of a network service can get its source; the client receives the full source of this app, which satisfies it. A commercial MuPDF licence is the alternative if the source is ever not to be shared. |
+| Tesseract OCR and its English/Hindi data | Apache-2.0 | Installed in the backend image from Debian. |
+| openpyxl | MIT | Excel `.xlsx` |
+| xlrd | BSD | Excel `.xls` |
+| python-docx | MIT | Word `.docx` |
+| Playwright (local runner only) | Apache-2.0 | |
+
 ## Deploy the frontend (Cloudflare)
 
 The web app in `frontend/` runs as a Cloudflare Worker. Cloudflare's free plan allows
