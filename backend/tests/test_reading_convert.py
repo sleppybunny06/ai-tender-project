@@ -143,3 +143,20 @@ def test_render_png_caps_huge_pages():
     png = pymupdf.Pixmap(render_png(doc.tobytes(), 1, 200))
     assert png.width * png.height <= 12_000_000
     assert png.width > 2000  # still readable, just not 62 megapixels
+
+
+JUNK_LINE = "thLkVh iath;u izek.k i= dh LdSu izfr ,oa vU; 'krsZ"
+
+
+def test_mixed_page_with_legacy_font_hindi_lines_goes_to_ocr():
+    lines = []
+    for n in range(1, 6):
+        lines += [f"{n}. Scanned copy of registration certificate number {n} issued by the department.", JUNK_LINE]
+    assert convert(make_pdf("\n".join(lines)), "nit.pdf").pages[0].method == "pending"
+
+
+def test_a_stray_junk_line_is_dropped_from_a_text_page():
+    english = [f"{n}. The bidder shall submit the documents listed in clause {n} of this notice." for n in range(1, 12)]
+    page = convert(make_pdf("\n".join(english[:5] + [JUNK_LINE] + english[5:])), "nit.pdf").pages[0]
+    assert page.method == "text"
+    assert "thLkVh" not in page.text and "clause 11" in page.text

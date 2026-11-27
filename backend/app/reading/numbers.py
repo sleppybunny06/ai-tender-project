@@ -16,7 +16,10 @@ _DATE = re.compile(
     r"\b(\d{1,2})[-/.](\d{1,2}|[A-Za-z]{3,9})[-/.](\d{4})"
     r"(?:\s*(?:,|at)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?)?"
 )
-_DAYS = re.compile(r"(\d+)\s*\(?\s*(days?|months?|years?|yrs?)?", re.IGNORECASE)
+_NOT_MONEY = re.compile(r"^\s*(?:%|per\s?cent\b|days?\b|months?\b|years?\b|yrs?\b)", re.IGNORECASE)
+_DAYS = re.compile(
+    r"(\d+)\s*(?:\(\s*[A-Za-z]+\s*\)\s*)?\(?\s*(days?|months?|years?|yrs?|माह|महीने|महीना|दिन|वर्ष|साल)?", re.IGNORECASE
+)
 # Hindi notices write "11.12.2026 अपराह्न 02:00 बजे" (afternoon) or "पूर्वाह्न 11:00" (forenoon); OCR
 # spells the words in several ways and sometimes drops the colon ("अपराहन 500").
 _HINDI_TIME = re.compile(r"^\s*(?:को\s*)?(अपरा\S*|सायं|पूर्वा\S*|प्रातः)\s*(\d{1,2})[:.]?(\d{2})")
@@ -25,8 +28,9 @@ _RANGE = re.compile(r"\bto\b|\btill\b|\bupto\b|से", re.IGNORECASE)
 
 def parse_inr(text: str) -> Decimal | None:
     """₹ 1,95,100 / Rs. 50,000/- / 2.5 Lakh / 1.2 Crore → rupees, or None when there is no number."""
-    match = _AMOUNT.search(_DIGIT_COMMA.sub("", text))
-    if match is None:
+    plain = _DIGIT_COMMA.sub("", text)
+    match = _AMOUNT.search(plain)
+    if match is None or _NOT_MONEY.match(plain[match.end():]):  # "2% of", "valid for 45 days"
         return None
     try:
         amount = Decimal(match.group(1))
@@ -72,8 +76,8 @@ def parse_days(text: str) -> int | None:
         return None
     number = int(match.group(1))
     unit = (match.group(2) or "").lower()
-    if unit.startswith("month"):
+    if unit.startswith(("month", "माह", "मही")):
         return number * 30
-    if unit.startswith(("year", "yr")):
+    if unit.startswith(("year", "yr", "वर्ष", "साल")):
         return number * 365
     return number

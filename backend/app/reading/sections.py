@@ -88,10 +88,32 @@ def _level(marker: str) -> int:
     return 2 if marker in "•●▪-*" else 1
 
 
+def _mostly_devanagari(line: str) -> bool:
+    devanagari = sum("ऀ" <= c <= "ॿ" for c in line)
+    latin = sum(c.isascii() and c.isalpha() for c in line)
+    return devanagari > 0 and devanagari >= 2 * latin
+
+
+def _item_follows(window: list[tuple[int, str]], level: int, lookahead: int = 3) -> bool:
+    """Whether an item at `level` comes within the next few lines: a note or a running header
+    between two items doesn't end the list."""
+    seen = 0
+    for _, line in window:
+        if not line.strip() or _PAGE_NUMBER.match(line):
+            continue
+        if (match := _ITEM.match(line)) and _level(match.group(1)) == level:
+            return True
+        seen += 1
+        if seen >= lookahead:
+            return False
+    return False
+
+
 def _collect(lines: list[tuple[int, str]], start: int, max_lines: int) -> list[ListItem]:
     items: list[tuple[int, list[str], list[str]]] = []  # page, text parts, original lines
     level = 0
-    for page, line in lines[start:start + max_lines]:
+    window = lines[start:start + max_lines]
+    for position, (page, line) in enumerate(window):
         if not line.strip() or _PAGE_NUMBER.match(line):
             continue
         if match := _ITEM.match(line):
@@ -110,10 +132,14 @@ def _collect(lines: list[tuple[int, str]], start: int, max_lines: int) -> list[L
             break
         if not items:
             continue  # an introduction between the heading and the first item
+        if _mostly_devanagari(line):
+            continue  # a bilingual notice repeats each item in Hindi
         if _continues(items[-1][2][-1], line):
             items[-1][1].append(line.strip())
             items[-1][2].append(line.strip())
             continue
+        if _item_follows(window[position + 1:], level):
+            continue  # "Note: ..." between two items
         break  # ordinary text after the list
     return [
         ListItem(" ".join(" ".join(parts).split()), page, "\n".join(original)[:SNIPPET_MAX])

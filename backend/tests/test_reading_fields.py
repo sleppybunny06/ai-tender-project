@@ -115,3 +115,25 @@ def test_parse_datetime_hindi_time_of_day():
 def test_closing_takes_the_end_of_a_date_range():
     page = PageText(1, "ई-निविदा प्राप्ति की तिथि एवं समय -दिनांक 25.11.2026 से दिनांक 09.12.2026 को अपराहन 5:00 बजे तक", "text")
     assert by_key(extract_fields([page]))["closing_at"].value == datetime(2026, 12, 9, 17, 0, tzinfo=IST)
+
+
+def test_amounts_and_periods_in_prose_are_not_values():
+    page = PageText(
+        1,
+        "Bid Security shall be furnished as Bank Guarantee valid for 45 days\n"
+        "Tender Fee : 2% of tender value\n"
+        "Completion Period : 6 (Six) Months\n"
+        "Estimated Cost : Rs. 50 Lakh",
+        "text",
+    )
+    hits = by_key(extract_fields([page]))
+    assert "emd_inr" not in hits and "tender_fee_inr" not in hits
+    assert hits["work_period_days"].value == 180
+    assert hits["value_inr"].value == Decimal("5000000")
+
+
+def test_period_units_in_words_and_hindi():
+    assert parse_days("6 (Six) Months") == 180
+    assert parse_days("Within 6 months from the date of order") == 180
+    assert parse_days("06 माह") == 180
+    assert parse_days("15 दिन") == 15

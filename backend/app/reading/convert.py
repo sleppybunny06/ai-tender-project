@@ -64,6 +64,34 @@ def looks_garbled(text: str) -> bool:
     return not (letters and devanagari / letters >= 0.10)
 
 
+# Legacy-font Hindi read as Latin letters: "thLkVh iath;u izek.k i= dh LdSu" (case flips inside a
+# word, punctuation inside a word, "=" or "]" at the end of one).
+_WEIRD_TOKEN = re.compile(r"[a-z][A-Z]|[A-Za-z][;=}\]|\\][A-Za-z]|[A-Za-z][=}\]]$")
+
+
+def line_looks_garbled(line: str) -> bool:
+    """One line of legacy-font Hindi on an otherwise English page."""
+    tokens = [t for t in line.split() if re.search(r"[A-Za-z]", t)]
+    if len(tokens) < 4:
+        return False
+    weird = sum(bool(_WEIRD_TOKEN.search(t)) for t in tokens)
+    common = sum(t.lower().strip(".,;:()") in COMMON_WORDS for t in tokens)
+    return weird / len(tokens) >= 0.25 and common / len(tokens) < 0.15
+
+
+def _without_junk(text: str) -> str | None:
+    """The page text without stray legacy-font lines, or None when there are enough of them that
+    the page needs OCR to read its Hindi properly."""
+    lines = text.split("\n")
+    junk = {i for i, line in enumerate(lines) if line_looks_garbled(line)}
+    if not junk:
+        return text
+    filled = sum(1 for line in lines if line.strip())
+    if len(junk) >= 3 or len(junk) / max(filled, 1) >= 0.2:
+        return None
+    return "\n".join(line for i, line in enumerate(lines) if i not in junk)
+
+
 def clean_text(text: str) -> str:
     """Drop control characters (Postgres can't store NUL) and trailing spaces."""
     text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
@@ -98,10 +126,11 @@ def _pdf(data: bytes) -> Converted:
                 page, text = None, ""
             chars = len(re.sub(r"\s", "", text))
             scanned = chars < MIN_TEXT_CHARS or (chars < SCAN_TEXT_MAX and page is not None and _image_cover(page) >= 0.5)
-            if scanned or looks_garbled(text):
+            readable = None if scanned or looks_garbled(text) else _without_junk(text)
+            if readable is None:
                 pages.append(PageText(index + 1, "", "pending"))
             else:
-                pages.append(PageText(index + 1, text, "text"))
+                pages.append(PageText(index + 1, readable, "text"))
         return Converted(pages, None)
 
 

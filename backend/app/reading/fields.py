@@ -56,6 +56,15 @@ _PARSERS: dict[str, Callable[[str], Decimal | datetime | int | None]] = {
 # What may follow a label on its line when the value itself is on the next line.
 _EMPTY_REST = re.compile(r"^[\s:\-–()₹/.,]*(?:(?:in|rs|inr|days?|time)\b[\s:\-–()₹/.,]*)*$", re.IGNORECASE)
 NEXT_LINE_MAX = 60
+# An amount or a period must come straight after its label, with only separators and a few
+# words between: "EMD Amount in ₹ : 1,95,100", "Period of Work : Within 6 months". Not prose such
+# as "Bid Security shall be furnished ... valid for 45 days".
+# Any symbol may stand between: a PDF without a ₹ glyph shows "?" or, in old rupee fonts, "`".
+_VALUE_LEAD = re.compile(
+    r"^[^\w\n]*(?:(?:in|rs|inr|amount|of|is|days?|time|approx|about|within|upto|up\s+to)\b[^\w\n]*)*\d",
+    re.IGNORECASE,
+)
+_NUMBER_KEYS = frozenset({"emd_inr", "value_inr", "tender_fee_inr", "bid_validity_days", "work_period_days"})
 MAX_INR = Decimal("999999999999.99")  # Tender money columns are Numeric(14, 2)
 MAX_DAYS = 3650
 
@@ -81,6 +90,13 @@ def snippet_of(*lines: str) -> str:
     return "\n".join(line.strip() for line in lines)[:SNIPPET_MAX]
 
 
+def _strict(key: str) -> Callable[[str], Decimal | datetime | int | None]:
+    parse = _PARSERS[key]
+    if key not in _NUMBER_KEYS:
+        return parse
+    return lambda text: parse(text) if _VALUE_LEAD.match(text) else None
+
+
 def _is_label(line: str) -> bool:
     return any(p.match(line) for p in LABEL_PATTERNS.values())
 
@@ -94,7 +110,7 @@ def extract_fields(pages: list[PageText]) -> list[FieldHit]:
             for key, pattern in LABEL_PATTERNS.items():
                 if key in found or not (hit := match_label(lines, index, pattern)):
                     continue
-                parse = _PARSERS[key]
+                parse = _strict(key)
                 label_lines = lines[hit.first:hit.last + 1]
                 value = parse(hit.rest)
                 snippet = snippet_of(*label_lines)

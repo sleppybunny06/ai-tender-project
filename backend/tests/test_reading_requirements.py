@@ -135,3 +135,25 @@ def test_wrapped_items_from_pdf_text_stay_whole():
         "Affidavit that the firm has not been blacklisted by any department (Annexure-B).",
         "Copy of PAN card",
     ]
+
+
+def test_bilingual_list_keeps_going_past_hindi_lines():
+    page = PageText(
+        1,
+        "DOCUMENTS TO BE SUBMITTED\n1. Copy of PAN card.\nपैन कार्ड की प्रति।\n2. GST registration certificate.\n"
+        "जीएसटी पंजीकरण प्रमाण पत्र।\n3. Valid labour licence.",
+        "text",
+    )
+    items = list_items_under([page], re.compile(r"documents to be submitted", re.IGNORECASE))
+    assert [i.text for i in items] == ["Copy of PAN card.", "GST registration certificate.", "Valid labour licence."]
+
+
+def test_note_line_between_items_does_not_end_the_list():
+    page = PageText(
+        1,
+        "ELIGIBILITY CRITERIA\n1. Valid GST registration.\nNote: JV is not allowed.\n"
+        "2. Turnover of Rs. 50 Lakh in the last 3 years.\nThe tender shall be opened online.",
+        "text",
+    )
+    items = list_items_under([page], re.compile(r"eligibility criteria", re.IGNORECASE))
+    assert [i.text for i in items] == ["Valid GST registration.", "Turnover of Rs. 50 Lakh in the last 3 years."]
