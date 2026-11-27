@@ -43,3 +43,15 @@ export function closingLabel(
   if (days === 1) return { text: "Closes tomorrow", tone: left < DAY_MS ? "urgent" : "soon" };
   return { text: `Closes in ${days} days`, tone: days <= 2 ? "soon" : "open" };
 }
+
+const KB = 1024;
+const MB = KB * 1024;
+const GB = MB * 1024;
+
+/** File sizes as people read them: "244 KB", "3.2 MB", "0.25 GB". */
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return DASH;
+  if (n < MB) return `${Math.max(n === 0 ? 0 : 1, Math.round(n / KB))} KB`;
+  if (n < GB) return `${(n / MB).toFixed(1)} MB`;
+  return `${(n / GB).toFixed(2)} GB`;
+}

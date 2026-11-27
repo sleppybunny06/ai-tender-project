@@ -80,3 +80,54 @@ export interface Enqueued {
   job_ids: string[];
   skipped: string[];
 }
+
+// --- Documents (plan 3) ---
+
+export type TenderFileKind = "tender_document" | "extra";
+
+export interface TenderFile {
+  id: string;
+  stored_file_id: string;
+  filename: string;
+  kind: TenderFileKind;
+  size: number;
+  content_type: string;
+  uploaded_by_name: string | null;
+  created_at: string;
+}
+
+export interface ExpectedDocument {
+  name: string;
+  received: boolean;
+  file_id: string | null;
+}
+
+export interface TenderFiles {
+  files: TenderFile[];
+  expected: ExpectedDocument[];
+  unexpected: string[];
+}
+
+export interface RejectedFile {
+  filename: string;
+  status: number;
+  message: string;
+}
+
+export interface UploadResult {
+  attached: TenderFile[];
+  rejected: RejectedFile[];
+  skipped: string[];
+}
+
+export interface SignedUrl {
+  url: string;
+  expires_in: number;
+}
+
+export interface StorageUsage {
+  used_bytes: number;
+  quota_bytes: number;
+  percent: number;
+  level: "ok" | "warn" | "critical";
+}

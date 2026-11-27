@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closingLabel, formatInr, formatIst } from "./format";
+import { closingLabel, formatBytes, formatInr, formatIst } from "./format";
 import { PORTAL_LABELS, STATUS_LABELS } from "./labels";
 
 // Intl may put a narrow no-break space before "am"/"pm"; compare with plain spaces.
@@ -65,5 +65,22 @@ describe("labels", () => {
     expect(STATUS_LABELS.documents_received).toBe("Documents received");
     expect(PORTAL_LABELS.gem).toBe("GeM");
     expect(PORTAL_LABELS.jharkhand).toBe("Jharkhand");
+  });
+});
+
+describe("formatBytes", () => {
+  it("uses KB, MB and GB", () => {
+    expect(formatBytes(0)).toBe("0 KB");
+    expect(formatBytes(200)).toBe("1 KB");
+    expect(formatBytes(250_000)).toBe("244 KB");
+    expect(formatBytes(3_355_443)).toBe("3.2 MB");
+    expect(formatBytes(268_435_456)).toBe("256.0 MB");
+    expect(formatBytes(1_073_741_824)).toBe("1.00 GB");
+  });
+
+  it("dashes for missing or bad values", () => {
+    expect(formatBytes(null)).toBe("—");
+    expect(formatBytes(-1)).toBe("—");
+    expect(formatBytes(Number.NaN)).toBe("—");
   });
 });

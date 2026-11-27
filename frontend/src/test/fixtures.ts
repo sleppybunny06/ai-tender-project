@@ -1,4 +1,4 @@
-import type { Tender } from "@/lib/types";
+import type { Tender, TenderFile, TenderFiles } from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -37,3 +37,19 @@ export function tender(overrides: Partial<Tender> = {}): Tender {
 }
 
 export const page = (items: Tender[], total = items.length, pageNo = 1) => ({ items, total, page: pageNo, page_size: 50 });
+
+export function tenderFile(overrides: Partial<TenderFile> = {}): TenderFile {
+  return {
+    id: "f1",
+    stored_file_id: "s1",
+    filename: "Tendernotice_1.pdf",
+    kind: "tender_document",
+    size: 250_000,
+    content_type: "application/pdf",
+    uploaded_by_name: "Asha",
+    created_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}
+
+export const tenderFiles = (overrides: Partial<TenderFiles> = {}): TenderFiles => ({ files: [], expected: [], unexpected: [], ...overrides });

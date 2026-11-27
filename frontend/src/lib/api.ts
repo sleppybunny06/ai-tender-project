@@ -89,3 +89,8 @@ export const fetcher = <T,>(path: string) => apiGet<T>(path);
 export function useMe() {
   return useSWR<User, ApiError>("auth/me", fetcher);
 }
+
+/** Multipart POST. No content-type header: the browser sets it, with the boundary. */
+export function apiUpload<T>(path: string, form: FormData): Promise<T> {
+  return request<T>(`/api/backend/${path}`, { method: "POST", headers: { ...CSRF_HEADERS, accept: "application/json" }, body: form });
+}
