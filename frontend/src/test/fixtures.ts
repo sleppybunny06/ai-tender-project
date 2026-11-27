@@ -1,4 +1,4 @@
-import type { Tender } from "@/lib/types";
+import type { CompanyProfile, LibraryDocument, Tender, TenderFile, TenderFiles } from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -37,3 +37,70 @@ export function tender(overrides: Partial<Tender> = {}): Tender {
 }
 
 export const page = (items: Tender[], total = items.length, pageNo = 1) => ({ items, total, page: pageNo, page_size: 50 });
+
+export function tenderFile(overrides: Partial<TenderFile> = {}): TenderFile {
+  return {
+    id: "f1",
+    stored_file_id: "s1",
+    filename: "Tendernotice_1.pdf",
+    kind: "tender_document",
+    size: 250_000,
+    content_type: "application/pdf",
+    uploaded_by_name: "Asha",
+    created_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}
+
+export const tenderFiles = (overrides: Partial<TenderFiles> = {}): TenderFiles => ({ files: [], expected: [], unexpected: [], ...overrides });
+
+export function libraryDoc(overrides: Partial<LibraryDocument> = {}): LibraryDocument {
+  return {
+    id: "d1",
+    doc_type: "GST certificate",
+    title: "GST registration",
+    filename: "GST.pdf",
+    stored_file_id: "s9",
+    size: 180_000,
+    valid_from: "2026-04-01",
+    valid_until: "2031-03-31",
+    year: null,
+    notes: null,
+    expired: false,
+    expires_soon: false,
+    created_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}
+
+export const usage = (percent: number, level: "ok" | "warn" | "critical" = "ok") => ({
+  used_bytes: Math.round((1_073_741_824 * percent) / 100),
+  quota_bytes: 1_073_741_824,
+  percent,
+  level,
+});
+
+export function companyProfile(overrides: Partial<CompanyProfile> = {}): CompanyProfile {
+  return {
+    id: "p1",
+    legal_name: "Example Infra Pvt Ltd",
+    registered_address: "12 Main Road, Ranchi 834001",
+    pan: "ABCDE1234F",
+    gstin: "20ABCDE1234F1Z5",
+    cin: null,
+    udyam: null,
+    year_of_incorporation: 2015,
+    signatory_name: "A. Kumar",
+    signatory_designation: "Director",
+    phone: "+91 90000 00000",
+    email: "bids@example.com",
+    bank_account_name: "Example Infra Pvt Ltd",
+    bank_account_number: "000011112222",
+    bank_ifsc: "SBIN0001234",
+    bank_name_branch: "SBI, Main Road Ranchi",
+    turnover: [{ year: "2024-25", amount_inr: "12500000.50" }],
+    extras: { "EPF code": "JH/RNC/0000000" },
+    updated_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}

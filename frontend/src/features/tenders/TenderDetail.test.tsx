@@ -2,7 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
-import { tender } from "@/test/fixtures";
+import { tender, tenderFiles } from "@/test/fixtures";
 import { server } from "@/test/msw";
 import { backend, renderWithSWR } from "@/test/render";
 import { TenderDetail } from "./TenderDetail";
@@ -13,6 +13,9 @@ const serve = (t: ReturnType<typeof tender>) =>
   server.use(
     http.get(backend(`tenders/${t.id}`), () => HttpResponse.json(t)),
     http.get(backend("active-tender"), () => HttpResponse.json(null)),
+    http.get(backend(`tenders/${t.id}/files`), () =>
+      HttpResponse.json(tenderFiles({ expected: t.expected_documents.map((name) => ({ name, received: false, file_id: null })) })),
+    ),
   );
 
 const fact = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling;
@@ -28,7 +31,7 @@ describe("TenderDetail", () => {
     expect(fact("Tender ID")).toHaveTextContent("2026_BCD_121399_1");
     expect(fact("Ministry")).toHaveTextContent("—");
     expect(fact("Bid validity")).toHaveTextContent("30 days");
-    expect(screen.getByText("Tendernotice_1.pdf")).toBeInTheDocument();
+    expect(await screen.findByText("Tendernotice_1.pdf")).toBeInTheDocument();
     expect(screen.getByText("BOQ_164278.xls")).toBeInTheDocument();
   });
 
@@ -48,7 +51,7 @@ describe("TenderDetail", () => {
   it("no documents listed message", async () => {
     serve(tender({ expected_documents: [] }));
     renderWithSWR(<TenderDetail id="t1" />);
-    expect(await screen.findByText("No documents listed yet")).toBeInTheDocument();
+    expect(await screen.findByText("The portal listed no documents for this tender.")).toBeInTheDocument();
   });
 
   it("detail_corrigendum_notice", async () => {

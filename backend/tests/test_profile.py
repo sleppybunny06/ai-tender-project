@@ -60,6 +60,22 @@ async def test_put_and_get_roundtrip_uppercases_ids(client, admin_user, auth_hea
     assert got["pan"] is None and got["email"] is None and got["gstin"] is None and got["turnover"] == []
 
 
+async def test_blank_strings_for_every_field_save_as_null(client, admin_user, auth_headers):
+    """The profile form sends "" for every empty field; each must save as null, not error."""
+    h = auth_headers(admin_user)
+    text_fields = [k for k, v in FULL.items() if isinstance(v, str)]
+    body = {**{k: "" for k in text_fields}, "year_of_incorporation": None, "turnover": [], "extras": {}}
+    r = await client.put("/company/profile", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert all(r.json()[k] is None for k in text_fields)
+
+    for field, limit in [("cin", 50), ("legal_name", 1000), ("registered_address", 2000)]:
+        too_long = await client.put("/company/profile", headers=h, json={field: "x" * (limit + 1)})
+        assert too_long.status_code == 422, field
+        assert field in error_fields(too_long)
+        assert (await client.put("/company/profile", headers=h, json={field: "x" * limit})).status_code == 200
+
+
 async def test_invalid_pan_gstin_ifsc_422(client, admin_user, auth_headers):
     h = auth_headers(admin_user)
     r = await client.put(
@@ -119,3 +135,18 @@ async def test_activity_lists_changed_fields_not_values(client, admin_user, auth
 async def test_requires_login(client):
     assert (await client.get("/company/profile")).status_code == 401
     assert (await client.put("/company/profile", json=FULL)).status_code == 401
+
+
+async def test_turnover_accepts_indian_number_formats(client, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    body = {"turnover": [
+        {"year": "2024-25", "amount_inr": "1,25,00,000"},
+        {"year": "2023-24", "amount_inr": "₹ 5,00,000.50"},
+        {"year": "2022-23", "amount_inr": "Rs. 12,50,000/-"},
+        {"year": "2021-22", "amount_inr": 750000},
+    ]}
+    r = await client.put("/company/profile", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert [t["amount_inr"] for t in r.json()["turnover"]] == ["12500000", "500000.50", "1250000", "750000"]
+    bad = await client.put("/company/profile", headers=h, json={"turnover": [{"year": "2024-25", "amount_inr": "12 lakh"}]})
+    assert bad.status_code == 422

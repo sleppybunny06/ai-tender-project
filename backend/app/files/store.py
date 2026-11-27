@@ -102,12 +102,15 @@ class SupabaseFileStore:
     async def signed_url(self, key: str, filename: str, expires_in: int) -> str:
         resp = await self._send(
             "POST", self._object_url(key, "object/sign"), "signed URL",
-            json={"expiresIn": expires_in, "download": filename}, headers=self._headers(),
+            json={"expiresIn": expires_in}, headers=self._headers(),
         )
         signed = resp.json().get("signedURL") or resp.json().get("signedUrl")
         if not signed:
             raise FileStoreError("storage: no signed URL in response")
-        return self.base + signed
+        # `download` must be on the URL itself: only then does Storage answer with
+        # Content-Disposition carrying the real file name instead of the blob's hash.
+        separator = "&" if "?" in signed else "?"
+        return f"{self.base}{signed}{separator}download={quote(filename, safe='')}"
 
     async def ensure_bucket(self) -> None:
         resp = await self._send(

@@ -26,6 +26,14 @@ describe("Nav", () => {
     expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   });
 
+  it("nav_shows_company_links", async () => {
+    server.use(me("member"));
+    renderWithSWR(<Nav />);
+    await screen.findByText("Asha");
+    expect(screen.getByRole("link", { name: "Company documents" })).toHaveAttribute("href", "/library");
+    expect(screen.getByRole("link", { name: "Company profile" })).toHaveAttribute("href", "/company");
+  });
+
   it("nav_shows_users_for_admin", async () => {
     server.use(me("admin"));
     renderWithSWR(<Nav />);

@@ -49,6 +49,7 @@ async def attach_uploads(
     """
     cap = get_settings().max_upload_bytes
     attached_ids: list[uuid.UUID] = []
+    renamed: list[dict[str, str]] = []
     rejected: list[RejectedFile] = []
     skipped: list[str] = []
 
@@ -81,6 +82,13 @@ async def attach_uploads(
                 )
                 session.add(existing)
                 await session.flush()
+            elif existing.filename != ingested.filename or existing.kind != kind:
+                # Same bytes uploaded again under another name or kind (e.g. renamed to match the
+                # portal's list): the one attachment takes what the user just asked for.
+                renamed.append({"from": existing.filename, "to": ingested.filename, "kind": kind})
+                existing.filename = ingested.filename
+                existing.kind = kind
+                await session.flush()
             if existing.id not in attached_ids:
                 attached_ids.append(existing.id)
 
@@ -89,6 +97,8 @@ async def attach_uploads(
             f for (f,) in (await session.execute(select(TenderFile.filename).where(TenderFile.id.in_(attached_ids)))).all()
         ]
         details: dict = {"filenames": filenames, "kind": kind}
+        if renamed:
+            details["renamed"] = renamed
         if via is not None:
             details["via"] = via
         await log_activity(

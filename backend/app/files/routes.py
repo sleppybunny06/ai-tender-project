@@ -1,5 +1,6 @@
 """Tender attachments, signed download links and the storage meter."""
 
+import re
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from app.files.schemas import (
     SignedUrlOut,
     StorageUsageOut,
     TenderFileKind,
+    TenderFileOut,
     TenderFilesOut,
     UploadOut,
 )
@@ -32,6 +34,22 @@ URL_EXPIRES_IN = 300
 
 def normalise_name(name: str) -> str:
     return " ".join(name.lower().split())
+
+
+# A browser saving a second file of the same name adds " (1)" (Chrome, Edge) or "(1)" (Firefox)
+# before the extension. Every NIC tender lists Tendernotice_1.pdf, so this is the common case.
+_BROWSER_COPY = re.compile(r"\s*\(\d{1,3}\)(\.[^.]*)?$")
+
+
+def _without_browser_copy(name: str) -> str:
+    return _BROWSER_COPY.sub(lambda m: m.group(1) or "", name)
+
+
+def _find_match(files: list[TenderFileOut], expected_name: str) -> TenderFileOut | None:
+    """An exact (case/space-insensitive) match wins; otherwise a browser-renamed copy."""
+    wanted = normalise_name(expected_name)
+    exact = next((f for f in files if normalise_name(f.filename) == wanted), None)
+    return exact or next((f for f in files if _without_browser_copy(normalise_name(f.filename)) == wanted), None)
 
 
 async def _tender_or_404(session: AsyncSession, company_id: uuid.UUID, tender_id: uuid.UUID) -> Tender:
@@ -63,7 +81,7 @@ async def list_files(tender_id: uuid.UUID, user: CurrentUser, session: SessionDe
     expected: list[ExpectedDocument] = []
     matched: set[uuid.UUID] = set()
     for name in tender.expected_documents or []:
-        hit = next((f for f in documents if normalise_name(f.filename) == normalise_name(name)), None)
+        hit = _find_match(documents, name)
         if hit is not None:
             matched.add(hit.id)
         expected.append(ExpectedDocument(name=name, received=hit is not None, file_id=hit.id if hit else None))

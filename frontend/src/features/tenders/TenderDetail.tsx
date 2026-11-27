@@ -5,6 +5,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
 import { Card, ErrorPanel, Select } from "@/components/ui";
+import { TenderFilesPanel } from "@/features/files/TenderFilesPanel";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
@@ -117,18 +118,7 @@ export function TenderDetail({ id }: { id: string }) {
         </dl>
       </Card>
 
-      <Card>
-        <h2 className="mb-2 text-sm font-semibold text-slate-900">Documents on the portal</h2>
-        {t.expected_documents.length === 0 ? (
-          <p className="text-sm text-slate-500">No documents listed yet</p>
-        ) : (
-          <ul className="list-inside list-disc text-sm text-slate-800">
-            {t.expected_documents.map((d) => (
-              <li key={d}>{d}</li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <TenderFilesPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
     </div>
   );
 }

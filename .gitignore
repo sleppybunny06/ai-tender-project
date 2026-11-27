@@ -10,3 +10,6 @@ private-data/
 
 # Supabase CLI link cache
 supabase/.temp/
+
+# Local file store (FILE_STORE=local)
+backend/data/
