@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     job_poll_seconds: float = 5.0
     job_stale_minutes: int = 15
     job_max_attempts: int = 3
+    # Files (plan 3)
+    file_store: Literal["local", "supabase"] = "local"
+    local_file_dir: str = "./data/files"
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+    storage_bucket: str = "tender-files"
+    max_upload_bytes: int = 26_214_400  # 25 MB
+    storage_quota_bytes: int = 1_073_741_824  # Supabase free tier: 1 GB
 
 
 @lru_cache
