@@ -94,6 +94,12 @@ them.
 - **One company**, possibly more later. Every core record carries a
   `company_id` from day one. No multi-company UI or isolation now.
 - **One developer** (the freelancer, with Claude).
+- **Handover (2026-11-27):** the freelancer leaves after delivery, and the
+  client runs the product alone. Nothing may depend on the freelancer's own
+  PC. Work that needs an Indian IP (portal crawls) runs on a runner the client
+  owns (section 8).
+- **Open-source tooling only for reading documents (2026-11-27):** no hosted
+  LLM API and no local model. PyMuPDF, Tesseract and rules (section 5.4).
 - **Portal facts established by testing from an Indian IP on 2026-11-24:**
   - **GeM** (`bidplus.gem.gov.in/all-bids`): public bid list available as JSON
     via a POST to `/all-bids-data` with a CSRF token taken from the page. No
@@ -142,8 +148,10 @@ For tender data, a paid API (Tenderbook) was first chosen, then dropped because
 of the cost constraint. It stays as an optional connector slot.
 
 A local AI model (Ollama) was planned for zero cost, then dropped because
-free hosting has nowhere to run one. The AI comes from an API instead
-(section 5.4).
+free hosting has nowhere to run one. A hosted LLM API (Gemini free tier) was
+then planned, and dropped on 2026-11-27 in favour of open-source tools only:
+document reading uses PyMuPDF, Tesseract OCR and rules (section 5.4). Running
+a model on the freelancer's PC was ruled out by the handover constraint.
 
 ## 5. The design
 
@@ -159,9 +167,9 @@ free hosting has nowhere to run one. The AI comes from an API instead
                          - fetchers, document pipeline, annexure generator
                               │            │              │
                               ▼            ▼              ▼
-                     PostgreSQL     Object storage     LLM API
-                     (Supabase      (Cloudflare R2,    (Gemini free tier
-                      free)          free 10 GB)        default; Claude optional)
+                     PostgreSQL     Object storage     Tesseract OCR
+                     (Supabase      (Supabase          (in the backend image,
+                      free)          Storage, 1 GB)     low-priority process)
 
   External scheduler (GitHub Actions cron) ──► POST /jobs/crawl  (twice daily)
 ```
@@ -183,10 +191,12 @@ free hosting has nowhere to run one. The AI comes from an API instead
 - **Scheduling:** a GitHub Actions cron calls a protected endpoint twice a
   day to start crawls. This also wakes a sleeping Render service. While a job
   runs, the backend keeps itself awake.
-- **Memory budget:** about 512 MB on Render free. No heavy ML libraries in the
-  backend. Text PDFs use a light library (pypdf/pdfplumber), and scanned pages
-  go to the LLM API, which reads PDFs and images directly. Docling and
-  Tesseract are dropped for this reason.
+- **Memory budget:** about 512 MB and a tenth of a CPU on Render free. No ML
+  libraries in the backend. PDFs are read with PyMuPDF page by page. Scanned
+  pages are rendered one at a time and passed to the Tesseract command-line
+  program as a separate, low-priority process, so memory stays bounded and the
+  API stays responsive. OCR is slow there (seconds per page) and runs as a
+  background job. Docling is dropped.
 
 **File storage and records (decided):** files are **never deleted**, because
 the company needs every tender's documents as a permanent record. Original
@@ -288,44 +298,51 @@ starts automatically once every expected document has arrived.
 
 ### 5.4 Reading tender documents
 
-Pipeline per tender (background job, resumable per step):
+Pipeline per tender (background job, resumable per step and per OCR page),
+using open-source tools only:
 
-1. **Convert** each file to text with page numbers. Text PDFs via
-   pypdf/pdfplumber. Pages with little or no text (scanned) go to the LLM
-   API as images or PDF pages. Excel BOQs via openpyxl/xlrd (`.xls` is common
-   on NIC). Word via python-docx. ZIPs unpacked first.
-2. **Rule-based extraction** for fixed fields that follow NIC/GeM patterns:
-   EMD amount, tender fee, value, dates, bid validity. Rules run first because
-   they are fast, exact and free.
-3. **LLM extraction** for the fuzzy parts, run on chunks with page numbers:
-   - short summary of the work
-   - eligibility criteria (turnover, experience, certifications, etc.)
-   - **list of documents the bidder must submit**, each with a normalised
-     document type (see 5.5) and the source page and clause
-   - list of annexures and forms to fill, with the page where each format
-     appears
+1. **Convert** each tender document to text with page numbers. PDFs via
+   PyMuPDF. A page with little or no text, or with garbled text (Hindi PDFs
+   often use legacy fonts that extract as junk), is rendered to an image and
+   read by **Tesseract** (English and Hindi). Excel BOQs via openpyxl (.xlsx)
+   and xlrd (.xls, common on NIC), Word via python-docx, images via Tesseract,
+   CSV and text as they are. ZIPs are already unpacked at upload. Old binary
+   Word (.doc) is reported as unreadable ("save it as PDF or .docx").
+   Extracted text is kept as a compressed file in object storage, keyed by
+   the source file's hash, so a file attached to two tenders is read once.
+2. **Rules** for the fixed fields that follow NIC and GeM patterns: tender
+   value, EMD, tender fee, bid closing and opening dates, bid validity and
+   period of work. Amounts are read as Indians write them ("₹ 1,95,100",
+   "Rs. 50,000/-", "2.5 Lakh", "1.2 Crore").
+3. **Pattern and keyword extraction** for the rest:
+   - **documents the bidder must submit:** GeM's "Document required from
+     seller" list, NIC's numbered "documents to be submitted" sections, and
+     clear mentions elsewhere (marked for checking). Each gets a normalised
+     document type (see 5.5) by keywords, and a "years required" count where
+     the text asks for e.g. "last 3 years".
+   - **eligibility criteria:** GeM's turnover and experience lines, and the
+     items under NIC "eligibility / qualification criteria" headings.
+   - **annexures and forms to fill:** headings such as "Annexure-A",
+     "Form 3", "Proforma", with the page where the format starts.
+   There is no generated summary; the tender's own work description serves.
 4. **Store** every extracted item with file, page and quoted snippet. The UI
-   shows the snippet on click so the team can check it.
+   shows the snippet on click so the team can check it. Values found in the
+   documents fill the tender's empty fields (GeM lists have no value or EMD);
+   a portal value is never overwritten, and a document value that differs
+   from it is flagged.
 
-**AI layer:** an `LLMProvider` interface. **Default: Google Gemini on the free
-tier.** It reads PDFs and images, has a large context, and costs nothing within
-rate limits. **Optional: Claude** with an API key, paid per use. Output is
-structured JSON validated against a schema. Invalid output is retried, then the
-item is marked "needs manual review" rather than guessed. Rate-limit errors
-pause the job and retry later rather than failing it.
-
-**Data note for the client:** on Gemini's free tier, Google may use the inputs
-to improve its products. Tender documents are public, so this is mostly fine.
-Only the company-profile fields an annexure needs ever go to the LLM, never
-library documents. The client should be told, and the paid option documented.
-
-**Hindi and scanned pages:** extracted items keep the original-language
-snippet, and the summary is written in English. Test with real Jharkhand
-tenders early, because Hindi and scanned quality is the main accuracy risk.
-Annexure output is English only in phase 1.
+**Accuracy:** pattern extraction works well on NIC and GeM documents, which
+follow fixed layouts, and misses things in free-form documents. Every item is
+checkable at its source, and the team corrects what is wrong. Test with real
+Jharkhand tenders early, because Hindi and scan quality are the main risk.
+Snippets keep the original language. Annexure output is English only in
+phase 1.
 
 **Corrections:** users can edit, delete or add any extracted item, and
-corrections are saved.
+corrections are saved. Reading a tender again (for example after a
+corrigendum) keeps the team's corrections and checklist choices.
+
+**Privacy:** documents never leave the hosting (backend, database, storage).
 
 ### 5.5 Company profile and document library
 
@@ -351,9 +368,9 @@ tender documents themselves.
 
 For each required document extracted in 5.4:
 
-- Match it to library documents by document type first, then by an LLM check
-  of the requirement text against document **titles and types only** (never
-  file contents) where the type is "other" or ambiguous.
+- Match it to library documents by document type first, then, where the type
+  is "other", by the words the requirement shares with library document
+  **titles** (never file contents).
 - Show **present** (matched file, with a warning if it has expired or the
   years don't cover what is asked, e.g. "last 3 years" turnover) or
   **missing** (with the quoted clause and page).
@@ -382,7 +399,7 @@ For each required document extracted in 5.4:
 1. **Tender list:** search, filters (portal, closing date, value range,
    authority, status), columns for title, reference, authority, portal,
    closing date, value, EMD, status. Actions: shortlist, drop, open.
-2. **Tender detail:** facts (with source), summary, eligibility, document
+2. **Tender detail:** facts (with source), work description, eligibility, document
    checklist, annexures, files, expected-documents panel, Get documents and
    upload area, Analyse button, analysis progress.
 3. **Company profile** form.
@@ -424,7 +441,7 @@ Annexures
   HTTPS everywhere (Cloudflare and Render/Railway provide it).
 - An activity log records who shortlisted, uploaded, analysed and generated
   what.
-- Secrets (database URL, R2 keys, LLM keys, runner token) live in the hosts'
+- Secrets (database URL, storage keys, runner token) live in the hosts'
   environment settings, never in the repo.
 
 ### 5.10 Test data
@@ -470,3 +487,8 @@ git. Public tender documents may be committed as fixtures.
 - **Logged-in downloads:** whether NIC still shows a captcha on document
   download when the company's bidder account is logged in. This doesn't
   change the design, but may make the extension flow faster.
+- **India runner after handover:** crawls (and any later Playwright download
+  of GeM bid PDFs) need an Indian IP, and today run on the freelancer's PC as
+  a stopgap. Before delivery they move to something the client owns: an
+  office PC with an installer and a scheduled task, or an Oracle Cloud Always
+  Free VM in Mumbai on the client's account. Likely the client's decision.
