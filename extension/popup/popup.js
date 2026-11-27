@@ -8,6 +8,7 @@ import { getDomains, getServerUrl, log, sessionStore, setDomains } from "../src/
 const app = document.getElementById("app");
 const client = createClient({ storage: sessionStore });
 const istTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+let portalSitesOpen = false; // keeps "Portal sites" open across re-renders after adding or removing one
 
 /** Builds an element. Text is always set as text, never as HTML: titles and file names come from portals. */
 function el(tag, props = {}, ...children) {
@@ -216,7 +217,10 @@ async function settingsSection(session) {
   return el(
     "section",
     {},
-    el("details", {}, el("summary", {}, "Portal sites"), message("Downloads from these sites are sent. Anything else is ignored."), list, add),
+    el(
+      "details",
+      { open: portalSitesOpen, ontoggle: (event) => (portalSitesOpen = event.currentTarget.open) },
+      el("summary", {}, "Portal sites"), message("Downloads from these sites are sent. Anything else is ignored."), list, add),
     el("div", { class: "row" }, el("span", { class: "muted" }, `${session.email} · ${new URL(session.baseUrl).host}`), signOut),
   );
 }
