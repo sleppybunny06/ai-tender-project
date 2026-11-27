@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models import ActivityLog, LibraryDocument
 from app.tenders.schemas import IST
@@ -31,6 +31,11 @@ async def test_add_list_document(fclient, admin_user, auth_headers, session):
     assert doc["year"] == "2026-27" and doc["notes"] == "original"
     assert doc["expired"] is False and doc["expires_soon"] is False
 
+    # The test session is one transaction, where now() never moves: backdate the first document
+    # so "newest first" is decided by created_at, as it is across real requests.
+    await session.execute(
+        update(LibraryDocument).where(LibraryDocument.id == uuid.UUID(doc["id"])).values(created_at=datetime.now(IST) - timedelta(minutes=5))
+    )
     second = (await add(fclient, h, name="PAN.pdf", content=PDF + b"2", doc_type="PAN card", title="Company PAN")).json()
     listed = (await fclient.get("/library", headers=h)).json()
     assert [d["id"] for d in listed] == [second["id"], doc["id"]]  # newest first
