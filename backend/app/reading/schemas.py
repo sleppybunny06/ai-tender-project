@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -109,3 +109,47 @@ class ItemPatch(BaseModel):
     years_required: Years | None = None
     page: Page | None = None
     value: dict | None = None
+
+
+ChecklistChoice = Literal["auto", "file", "not_applicable", "will_arrange"]
+
+
+class ChecklistDocumentOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    doc_type: str
+    valid_until: date | None
+    stored_file_id: uuid.UUID
+
+
+class ChecklistEntryOut(BaseModel):
+    item: ItemOut
+    status: Literal["present", "missing", "not_applicable", "will_arrange"]
+    document: ChecklistDocumentOut | None
+    match: Literal["type", "title", "user"] | None
+    warnings: list[dict]
+
+
+class ChecklistCounts(BaseModel):
+    present: int
+    missing: int
+    not_applicable: int
+    will_arrange: int
+
+
+class ChecklistOut(BaseModel):
+    entries: list[ChecklistEntryOut]
+    counts: ChecklistCounts
+
+
+class ChecklistChoiceIn(BaseModel):
+    choice: ChecklistChoice
+    library_document_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _file_needs_document(self) -> "ChecklistChoiceIn":
+        if self.choice == "file" and self.library_document_id is None:
+            raise ValueError("choose a library document")
+        if self.choice != "file":
+            self.library_document_id = None
+        return self

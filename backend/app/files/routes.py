@@ -18,7 +18,6 @@ from app.files.schemas import (
     SignedUrlOut,
     StorageUsageOut,
     TenderFileKind,
-    TenderFileOut,
     TenderFilesOut,
     UploadOut,
 )

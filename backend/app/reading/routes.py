@@ -3,90 +3,28 @@
 import uuid
 
 from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import and_, case, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import and_, func, select
 
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep
-from app.models import DocumentText, ExtractedItem, Tender, TenderAnalysis, TenderFile
+from app.models import DocumentText, ExtractedItem, LibraryDocument, TenderAnalysis, TenderFile
+from app.reading.checklist import build_checklist
 from app.reading.pipeline import field_value_from_json, now, request_reading
+from app.reading.queries import filenames_for, filled_map, item_out, live_item_or_404, live_items, tender_or_404
 from app.reading.schemas import (
     AnalysisOut,
+    ChecklistChoiceIn,
+    ChecklistEntryOut,
+    ChecklistOut,
     FileReadingOut,
-    ItemFileOut,
     ItemIn,
     ItemOut,
     ItemPatch,
     ReadingOut,
     normalised_field_value,
 )
-from app.tenders import service as tenders
 
 router = APIRouter(tags=["reading"])
-KIND_ORDER = ("field", "required_document", "eligibility", "annexure")
-
-
-async def tender_or_404(session: AsyncSession, company_id: uuid.UUID, tender_id: uuid.UUID) -> Tender:
-    tender = await tenders.get_tender(session, company_id, tender_id)
-    if tender is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "tender not found")
-    return tender
-
-
-async def live_item_or_404(session: AsyncSession, tender: Tender, item_id: uuid.UUID) -> ExtractedItem:
-    item = await session.scalar(
-        select(ExtractedItem).where(
-            ExtractedItem.id == item_id, ExtractedItem.tender_id == tender.id, ExtractedItem.company_id == tender.company_id,
-            ExtractedItem.removed_at.is_(None), ExtractedItem.superseded_at.is_(None),
-        )
-    )
-    if item is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
-    return item
-
-
-def _filled(tender: Tender) -> dict:
-    return dict((tender.raw or {}).get("filled_from_documents") or {})
-
-
-def item_out(item: ExtractedItem, tender: Tender, filenames: dict[uuid.UUID, str]) -> ItemOut:
-    differs = False
-    if item.kind == "field" and item.field_key:
-        column = getattr(tender, item.field_key, None)
-        differs = (
-            column is not None
-            and _filled(tender).get(item.field_key) != str(item.id)
-            and field_value_from_json(item.field_key, item.value) != column
-        )
-    file = None
-    if item.tender_file_id and item.tender_file_id in filenames:
-        file = ItemFileOut(tender_file_id=item.tender_file_id, filename=filenames[item.tender_file_id])
-    return ItemOut(
-        id=item.id, kind=item.kind, field_key=item.field_key, text=item.text, value=item.value, doc_type=item.doc_type,
-        years_required=item.years_required, file=file, page=item.page, snippet=item.snippet, source=item.source,
-        needs_review=item.needs_review, user_edited=item.user_edited, checklist_choice=item.checklist_choice,
-        differs_from_portal=differs,
-    )
-
-
-async def filenames_for(session: AsyncSession, tender: Tender) -> dict[uuid.UUID, str]:
-    """Every file ever attached to the tender: an item keeps its source even after the file is removed."""
-    rows = await session.execute(select(TenderFile.id, TenderFile.filename).where(TenderFile.tender_id == tender.id))
-    return {row.id: row.filename for row in rows}
-
-
-async def live_items(session: AsyncSession, tender: Tender, *where) -> list[ExtractedItem]:
-    order = case({kind: i for i, kind in enumerate(KIND_ORDER)}, value=ExtractedItem.kind, else_=len(KIND_ORDER))
-    return list(
-        await session.scalars(
-            select(ExtractedItem)
-            .where(
-                ExtractedItem.tender_id == tender.id, ExtractedItem.company_id == tender.company_id,
-                ExtractedItem.removed_at.is_(None), ExtractedItem.superseded_at.is_(None), *where,
-            )
-            .order_by(order, ExtractedItem.page.asc().nulls_last(), ExtractedItem.created_at, ExtractedItem.text)
-        )
-    )
 
 
 @router.post("/tenders/{tender_id}/analysis", status_code=status.HTTP_202_ACCEPTED, response_model=AnalysisOut)
@@ -187,7 +125,7 @@ async def edit_item(tender_id: uuid.UUID, item_id: uuid.UUID, body: ItemPatch, u
     for name, value in changes.items():
         setattr(item, name, value)
     item.user_edited, item.needs_review = True, False
-    if "value" in changes and _filled(tender).get(item.field_key) == str(item.id):
+    if "value" in changes and filled_map(tender).get(item.field_key) == str(item.id):
         setattr(tender, item.field_key, field_value_from_json(item.field_key, item.value))
     await log_activity(
         session, company_id=user.company_id, user_id=user.id, action="tender.item_edited",
@@ -204,7 +142,7 @@ async def remove_item(tender_id: uuid.UUID, item_id: uuid.UUID, user: CurrentUse
     tender = await tender_or_404(session, user.company_id, tender_id)
     item = await live_item_or_404(session, tender, item_id)
     item.removed_at = now()  # the row stays: records are never deleted
-    filled = _filled(tender)
+    filled = filled_map(tender)
     if item.kind == "field" and item.field_key and filled.get(item.field_key) == str(item.id):
         setattr(tender, item.field_key, None)
         filled.pop(item.field_key)
@@ -215,3 +153,41 @@ async def remove_item(tender_id: uuid.UUID, item_id: uuid.UUID, user: CurrentUse
     )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/tenders/{tender_id}/checklist", response_model=ChecklistOut)
+async def get_checklist(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> ChecklistOut:
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    return await build_checklist(session, tender)
+
+
+@router.put("/tenders/{tender_id}/checklist/{item_id}", response_model=ChecklistEntryOut)
+async def set_checklist_choice(
+    tender_id: uuid.UUID, item_id: uuid.UUID, body: ChecklistChoiceIn, user: CurrentUser, session: SessionDep
+) -> ChecklistEntryOut:
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    item = await live_item_or_404(session, tender, item_id)
+    if item.kind != "required_document":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+    if body.library_document_id is not None:
+        doc = await session.scalar(
+            select(LibraryDocument).where(
+                LibraryDocument.id == body.library_document_id, LibraryDocument.company_id == user.company_id,
+                LibraryDocument.removed_at.is_(None),
+            )
+        )
+        if doc is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "library document not found")
+    # A choice is not an edit of what was read: the item stays the rules' and reading again carries the choice over.
+    item.checklist_choice, item.chosen_library_document_id = body.choice, body.library_document_id
+    await log_activity(
+        session, company_id=user.company_id, user_id=user.id, action="tender.checklist_changed",
+        entity_type="tender", entity_id=tender.id,
+        details={
+            "item_id": str(item.id), "choice": body.choice,
+            "library_document_id": str(body.library_document_id) if body.library_document_id else None,
+        },
+    )
+    await session.commit()
+    checklist = await build_checklist(session, tender)
+    return next(e for e in checklist.entries if e.item.id == item.id)
