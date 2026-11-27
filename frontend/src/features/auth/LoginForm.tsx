@@ -46,11 +46,11 @@ export function LoginForm({ next }: { next?: string }) {
         <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
       </Field>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-[13px] text-red-700">
           {error}
         </p>
       )}
-      <Button type="submit" disabled={busy} className="w-full justify-center">
+      <Button type="submit" size="lg" disabled={busy} className="w-full">
         {busy ? "Signing in…" : "Sign in"}
       </Button>
     </form>

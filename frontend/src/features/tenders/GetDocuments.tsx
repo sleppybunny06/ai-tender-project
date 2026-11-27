@@ -49,14 +49,18 @@ export function GetDocuments({ tender }: { tender: Tender }) {
   }
 
   return (
-    <div className="max-w-xs space-y-1 text-sm">
+    <div className="max-w-xs space-y-1.5">
       {mine ? (
-        <div className="space-y-2 rounded-md border border-green-300 bg-green-50 p-2 text-green-900">
-          <p>
+        <div className="flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3">
+          <span aria-hidden className="relative mt-1.5 flex h-2 w-2 shrink-0">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ok opacity-40 motion-reduce:hidden" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-ok" />
+          </span>
+          <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink-2">
             Collecting documents until {istTime.format(new Date(active.expires_at))} IST. Downloads from the portal are sent here by the
             Send to Tender App extension.
           </p>
-          <Button variant="secondary" onClick={stop} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={stop} disabled={busy}>
             Stop
           </Button>
         </div>
@@ -66,14 +70,14 @@ export function GetDocuments({ tender }: { tender: Tender }) {
             Get documents
           </Button>
           {active && (
-            <p className="text-xs text-slate-600">
+            <p className="text-[12px] leading-relaxed text-ink-3">
               Collecting for another tender: {active.title}. Get documents here switches to this one.
             </p>
           )}
         </>
       )}
       {error && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className="text-[12px] leading-relaxed text-bad">
           {error}
         </p>
       )}

@@ -39,8 +39,8 @@ export function ManualTenderForm() {
   }
 
   return (
-    <Card className="max-w-2xl">
-      <form onSubmit={onSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <Card className="sm:p-7">
+      <form onSubmit={onSubmit} className="grid grid-cols-1 gap-5 sm:grid-cols-2">
         {FIELDS.map((f) => (
           <div key={f.name} className={f.name === "title" || f.name === "portal_url" ? "sm:col-span-2" : ""}>
             <Field label={f.label} htmlFor={f.name} hint={"hint" in f ? f.hint : undefined}>
@@ -60,7 +60,7 @@ export function ManualTenderForm() {
             <ErrorPanel message={error} />
           </div>
         )}
-        <div className="sm:col-span-2">
+        <div className="border-t border-line-soft pt-5 sm:col-span-2">
           <Button type="submit" disabled={busy}>
             {busy ? "Adding…" : "Add tender"}
           </Button>

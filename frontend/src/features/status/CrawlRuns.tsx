@@ -2,7 +2,7 @@
 
 import { Fragment, useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, ErrorPanel } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorPanel, Eyebrow, TableShell, cx, tableClass } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { formatIst } from "@/lib/format";
 import { PORTAL_LABELS } from "@/lib/labels";
@@ -64,13 +64,13 @@ export function CrawlRuns({ pollMs = 5_000 }: { pollMs?: number }) {
     });
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-4">
         <Button onClick={runNow} disabled={busy}>
           {busy ? "Starting…" : "Run now"}
         </Button>
         {message && (
-          <p role="status" className="text-sm text-slate-700">
+          <p role="status" className="text-[13.5px] text-ink-2">
             {message}
           </p>
         )}
@@ -79,19 +79,19 @@ export function CrawlRuns({ pollMs = 5_000 }: { pollMs?: number }) {
       {error && <ErrorPanel message={error.detail} onRetry={() => mutate()} />}
 
       {data && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {SOURCES.map((s) => {
             const runsFor = data.filter((r) => r.source === s);
             const latest = runsFor[0];
             const lastOk = runsFor.find((r) => r.status === "succeeded");
             return (
               <Card key={s}>
-                <div data-testid={`summary-${s}`} className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-slate-900">{portal(s)}</h2>
+                <div data-testid={`summary-${s}`} className="space-y-3">
+                  <div className="flex min-h-6 items-center justify-between gap-3">
+                    <Eyebrow as="h2">{portal(s)}</Eyebrow>
                     {latest?.status === "failed" && <Badge tone="red">Latest run failed</Badge>}
                   </div>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-[13.5px] leading-relaxed text-ink">
                     {lastOk ? `Last success: ${formatIst(lastOk.finished_at ?? lastOk.started_at)}` : "No successful crawl yet"}
                   </p>
                 </div>
@@ -101,55 +101,59 @@ export function CrawlRuns({ pollMs = 5_000 }: { pollMs?: number }) {
         </div>
       )}
 
-      {data && data.length === 0 && <p className="text-sm text-slate-500">No crawls have run yet. Press Run now to start one.</p>}
+      {data && data.length === 0 && (
+        <Card>
+          <EmptyState>No crawls have run yet. Press Run now to start one.</EmptyState>
+        </Card>
+      )}
 
       {data && data.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <TableShell>
+          <table className={tableClass.table}>
+            <thead className={tableClass.thead}>
               <tr>
-                <th className="px-3 py-2">Portal</th>
-                <th className="px-3 py-2">Started</th>
-                <th className="px-3 py-2">Duration</th>
-                <th className="px-3 py-2">Mode</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2 text-right">Found</th>
-                <th className="px-3 py-2 text-right">New</th>
-                <th className="px-3 py-2 text-right">Updated</th>
-                <th className="px-3 py-2" />
+                <th className={tableClass.th}>Portal</th>
+                <th className={tableClass.th}>Started</th>
+                <th className={tableClass.th}>Duration</th>
+                <th className={tableClass.th}>Mode</th>
+                <th className={tableClass.th}>Status</th>
+                <th className={cx(tableClass.th, "text-right")}>Found</th>
+                <th className={cx(tableClass.th, "text-right")}>New</th>
+                <th className={cx(tableClass.th, "text-right")}>Updated</th>
+                <th className={tableClass.th} />
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className={tableClass.tbody}>
               {data.map((r) => (
                 <Fragment key={r.id}>
-                  <tr data-testid={`run-${r.id}`}>
-                    <td className="px-3 py-2">{portal(r.source)}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{formatIst(r.started_at)}</td>
-                    <td className="px-3 py-2">{duration(r)}</td>
-                    <td className="px-3 py-2">{r.mode === "runner" ? "Local runner" : "Hosted"}</td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1">
+                  <tr data-testid={`run-${r.id}`} className={tableClass.tr}>
+                    <td className={cx(tableClass.td, "font-medium text-ink")}>{portal(r.source)}</td>
+                    <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{formatIst(r.started_at)}</td>
+                    <td className={cx(tableClass.td, "tabular-nums text-ink-2")}>{duration(r)}</td>
+                    <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{r.mode === "runner" ? "Local runner" : "Hosted"}</td>
+                    <td className={tableClass.td}>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Badge tone={statusTone[r.status]}>{statusLabel[r.status]}</Badge>
                         {r.warnings.length > 0 && <Badge tone="amber">{`${r.warnings.length} ${r.warnings.length === 1 ? "warning" : "warnings"}`}</Badge>}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.found}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.created}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{r.updated}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className={cx(tableClass.td, "text-right tabular-nums")}>{r.found}</td>
+                    <td className={cx(tableClass.td, "text-right tabular-nums")}>{r.created}</td>
+                    <td className={cx(tableClass.td, "text-right tabular-nums")}>{r.updated}</td>
+                    <td className={cx(tableClass.td, "py-2.5 text-right")}>
                       {(r.error || r.warnings.length > 0) && (
-                        <Button variant="ghost" aria-expanded={open.has(r.id)} onClick={() => toggle(r.id)}>
+                        <Button variant="ghost" size="sm" aria-expanded={open.has(r.id)} onClick={() => toggle(r.id)}>
                           Details
                         </Button>
                       )}
                     </td>
                   </tr>
                   {open.has(r.id) && (
-                    <tr className="bg-slate-50">
-                      <td colSpan={9} className="px-3 py-2 text-xs text-slate-700">
-                        {r.error && <p className="text-red-800">{r.error}</p>}
+                    <tr className="bg-subtle">
+                      <td colSpan={9} className="px-4 py-4 text-[12.5px] leading-relaxed text-ink-2">
+                        {r.error && <p className="text-red-700">{r.error}</p>}
                         {r.warnings.length > 0 && (
-                          <ul className="list-inside list-disc">
+                          <ul className="list-inside list-disc space-y-1 marker:text-ink-3">
                             {r.warnings.map((w, i) => (
                               <li key={i}>{w}</li>
                             ))}
@@ -162,7 +166,7 @@ export function CrawlRuns({ pollMs = 5_000 }: { pollMs?: number }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableShell>
       )}
     </div>
   );

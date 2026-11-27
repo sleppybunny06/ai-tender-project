@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
-import { Card, ErrorPanel, Select } from "@/components/ui";
+import { BackLink, PageBody, PageHeader } from "@/components/page";
+import { Card, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
 import { TenderFilesPanel } from "@/features/files/TenderFilesPanel";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
@@ -14,9 +15,9 @@ import { GetDocuments } from "./GetDocuments";
 
 const text = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? DASH : String(v));
 const days = (v: number | null) => (v === null ? DASH : `${v} days`);
+const emdText = (t: Tender) => (t.emd_exempt ? `${formatInr(t.emd_inr)} (exempt)` : formatInr(t.emd_inr));
 
 function facts(t: Tender): [string, string][] {
-  const emd = t.emd_exempt ? `${formatInr(t.emd_inr)} (exempt)` : formatInr(t.emd_inr);
   return [
     ["Reference no.", text(t.reference_no)],
     ["Tender ID", t.portal_ref],
@@ -29,7 +30,7 @@ function facts(t: Tender): [string, string][] {
     ["Contract type", text(t.contract_type)],
     ["Covers", text(t.covers)],
     ["Value", formatInr(t.value_inr)],
-    ["EMD", emd],
+    ["EMD", emdText(t)],
     ["Tender fee", formatInr(t.tender_fee_inr)],
     ["Published", formatIst(t.published_at)],
     ["Closing", formatIst(t.closing_at)],
@@ -39,22 +40,36 @@ function facts(t: Tender): [string, string][] {
   ];
 }
 
+const back = <BackLink href="/tenders">Tenders</BackLink>;
+
 export function TenderDetail({ id }: { id: string }) {
   const { data: t, error, mutate } = useSWR<Tender, ApiError>(`tenders/${encodeURIComponent(id)}`, fetcher);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   if (error?.status === 404) {
     return (
-      <Card>
-        <p className="text-slate-700">Tender not found.</p>
-        <Link href="/tenders" className="mt-2 inline-block text-sm text-blue-800 hover:underline">
-          Back to tenders
-        </Link>
-      </Card>
+      <PageBody>
+        <Card className="max-w-lg">
+          <p className="text-[15px] font-medium tracking-[-0.02em] text-ink">Tender not found.</p>
+          <Link href="/tenders" className="mt-3 inline-block text-[13.5px] text-ink-2 underline decoration-ink-3 underline-offset-4 hover:text-ink">
+            Back to tenders
+          </Link>
+        </Card>
+      </PageBody>
     );
   }
-  if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
-  if (!t) return <p className="text-sm text-slate-500">Loading tender…</p>;
+  if (error)
+    return (
+      <PageBody>
+        <ErrorPanel message={error.detail} onRetry={() => mutate()} />
+      </PageBody>
+    );
+  if (!t)
+    return (
+      <PageBody>
+        <p className="text-[13.5px] text-ink-2">Loading tender…</p>
+      </PageBody>
+    );
 
   async function changeStatus(status: TenderStatus) {
     setSaveError(null);
@@ -66,59 +81,75 @@ export function TenderDetail({ id }: { id: string }) {
     }
   }
 
+  const keyFigures: [string, string][] = [
+    ["Value", formatInr(t.value_inr)],
+    ["EMD", emdText(t)],
+    ["Closes", formatIst(t.closing_at)],
+  ];
+
   return (
-    <div className="space-y-4">
-      <Link href="/tenders" className="text-sm text-blue-800 hover:underline">
-        ← Tenders
-      </Link>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-2">
-          <h1 className="text-xl font-semibold text-slate-900">{t.title}</h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-            <span>{PORTAL_LABELS[t.portal]}</span>
-            <StatusBadge status={t.status} />
-            <ClosingBadge closingAt={t.closing_at} />
-          </div>
+    <>
+      <PageHeader
+        size="md"
+        back={back}
+        eyebrow={PORTAL_LABELS[t.portal]}
+        title={t.title}
+        actions={
+          <>
+            <GetDocuments tender={t} />
+            {t.portal_url && (
+              <a href={t.portal_url} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
+                Open on portal ↗
+              </a>
+            )}
+            <label>
+              <span className={smallLabelClass}>Status</span>
+              <Select aria-label="Status" value={t.status} onChange={(e) => changeStatus(e.target.value as TenderStatus)}>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <StatusBadge status={t.status} />
+          <ClosingBadge closingAt={t.closing_at} />
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <GetDocuments tender={t} />
-          {t.portal_url && (
-            <a href={t.portal_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-800 hover:underline">
-              Open on portal ↗
-            </a>
-          )}
-          <label className="text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-600">Status</span>
-            <Select aria-label="Status" value={t.status} onChange={(e) => changeStatus(e.target.value as TenderStatus)}>
-              {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
-      </div>
+      </PageHeader>
 
-      {saveError && <ErrorPanel message={saveError} />}
-      {t.documents_changed && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          New documents were published for this tender (corrigendum).
-        </div>
-      )}
+      <PageBody>
+        {saveError && <ErrorPanel message={saveError} />}
+        {t.documents_changed && <Notice>New documents were published for this tender (corrigendum).</Notice>}
 
-      <Card>
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-          {facts(t).map(([label, value]) => (
-            <div key={label}>
-              <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</dt>
-              <dd className="text-sm text-slate-900">{value}</dd>
+        <div className="grid grid-cols-1 divide-y divide-line rounded-xl border border-line bg-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {keyFigures.map(([label, value]) => (
+            <div key={label} className="px-6 py-5">
+              <Eyebrow>{label}</Eyebrow>
+              <p className="mt-2 text-[1.5rem] font-medium leading-tight tracking-[-0.035em] text-ink tabular-nums">{value}</p>
             </div>
           ))}
-        </dl>
-      </Card>
+        </div>
 
-      <TenderFilesPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
-    </div>
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
+          <Card className="sm:p-7">
+            <Eyebrow as="h2">Tender details</Eyebrow>
+            <dl className="mt-6 grid grid-cols-1 gap-x-10 gap-y-6 sm:grid-cols-2">
+              {facts(t).map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[12px] font-medium text-ink-2">{label}</dt>
+                  <dd className="mt-1 break-words text-[14px] leading-relaxed text-ink">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+
+          <TenderFilesPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
+        </div>
+      </PageBody>
+    </>
   );
 }

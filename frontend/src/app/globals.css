@@ -1,12 +1,142 @@
 @import "tailwindcss";
 
-/* System fonts: no font download at build or page load. Light theme only for now. */
+/*
+ * Design system: a quiet monochrome palette, Inter throughout, big tight-tracked headings, and
+ * hairline borders instead of shadows. Inter is self-hosted (@fontsource-variable/inter, imported
+ * in app/layout.tsx), so builds need no network and pages make no third-party font request.
+ * Light theme only for now.
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+  --font-sans: "Inter Variable", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans",
+    "Noto Sans Devanagari", sans-serif;
+
+  /* Surfaces */
+  --color-canvas: #fafafa;
+  --color-surface: #ffffff;
+  --color-subtle: #f9fafb;
+  --color-muted: #f3f4f6;
+
+  /* Lines */
+  --color-line: #e5e7eb;
+  --color-line-soft: #f3f4f6;
+  --color-line-strong: #d1d5db;
+
+  /* Text */
+  --color-ink: #111111;
+  --color-ink-2: #6b7280;
+  --color-ink-3: #9ca3af;
+
+  /* Signals, used sparingly: status dots, alerts */
+  --color-accent: #6366f1;
+  --color-ok: #16a34a;
+  --color-warn: #d97706;
+  --color-bad: #dc2626;
+
+  /* Type scale */
+  --text-display: 3.2rem;
+  --text-display--line-height: 1.06;
+  --text-display--letter-spacing: -0.045em;
+  --text-display-sm: 2.5rem;
+  --text-display-sm--line-height: 1.08;
+  --text-display-sm--letter-spacing: -0.042em;
+  --text-title: 2.25rem;
+  --text-title--line-height: 1.12;
+  --text-title--letter-spacing: -0.04em;
+  --text-title-sm: 1.75rem;
+  --text-title-sm--line-height: 1.15;
+  --text-title-sm--letter-spacing: -0.035em;
+  --text-lead: 1.0625rem;
+  --text-lead--line-height: 1.7;
+  --text-lead--letter-spacing: -0.01em;
+  --text-eyebrow: 0.72rem;
+  --text-eyebrow--line-height: 1.5;
+  --text-eyebrow--letter-spacing: 0.09em;
+  --text-eyebrow--font-weight: 500;
+
+  --animate-node: node-pulse 5s ease-in-out infinite;
+  --animate-halo: halo-breathe 7s ease-in-out infinite;
+
+  @keyframes node-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @keyframes halo-breathe {
+    0%,
+    100% {
+      transform: scale(0.92);
+      opacity: 0.5;
+    }
+    50% {
+      transform: scale(1.08);
+      opacity: 1;
+    }
+  }
 }
 
-body {
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: var(--font-sans);
+/* Metric-matched fallback so text doesn't jump when Inter arrives. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  ascent-override: 90.2%;
+  descent-override: 22.48%;
+  line-gap-override: 0%;
+  size-adjust: 107.4%;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  ::selection {
+    background: var(--color-ink);
+    color: #fff;
+  }
+
+  :where(a, button, [role="tab"], summary):focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Native select with our own chevron, so it matches the inputs. Room for it: pr-9 in <Select>. */
+  .select-chevron {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b7280' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    background-position: right 0.6rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+}
+
+/* Horizontal strips (nav on phones, status tabs) scroll by swipe without a visible bar. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
