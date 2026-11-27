@@ -115,3 +115,23 @@ def test_heading_in_contents_falls_through_to_the_real_section():
     ]
     items = list_items_under(pages, re.compile(r"list of documents", re.IGNORECASE))
     assert [i.text for i in items] == ["Copy of PAN card", "GST certificate"]
+
+
+def test_wrapped_items_from_pdf_text_stay_whole():
+    page = PageText(
+        1,
+        "DOCUMENTS TO BE SUBMITTED\n"
+        "1. Average annual turnover of the last three financial years shall be at least\n"
+        "Rs. 50 Lakh.\n"
+        "2. Affidavit that the firm has not been blacklisted by any department\n"
+        "(Annexure-B).\n"
+        "3. Copy of PAN card\n"
+        "The tender shall be opened in public.\n",
+        "text",
+    )
+    items = list_items_under([page], re.compile(r"documents to be submitted", re.IGNORECASE))
+    assert [i.text for i in items] == [
+        "Average annual turnover of the last three financial years shall be at least Rs. 50 Lakh.",
+        "Affidavit that the firm has not been blacklisted by any department (Annexure-B).",
+        "Copy of PAN card",
+    ]

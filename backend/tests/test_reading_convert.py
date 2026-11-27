@@ -1,5 +1,4 @@
 import io
-import textwrap
 from pathlib import Path
 
 import docx
@@ -7,6 +6,7 @@ import openpyxl
 import pymupdf
 
 from app.reading.convert import Converted, PageText, convert, looks_garbled, render_png
+from tests.reading_fixtures import make_pdf
 
 FIXTURES = Path(__file__).parent / "fixtures" / "reading"
 
@@ -18,21 +18,6 @@ ENGLISH = (
     "the closing date and time will not be accepted. The earnest money deposit shall be paid by the bidder through "
     "the portal, and the amount of the deposit is stated in the notice inviting tender for this work."
 )
-
-
-def make_pdf(*pages: str) -> bytes:
-    """A PDF with one page per argument; long text is wrapped so it stays on the page."""
-    doc = pymupdf.open()
-    for text in pages:
-        page = doc.new_page()
-        y = 72
-        for line in text.splitlines() or [""]:
-            for part in textwrap.wrap(line, 80) or [""]:
-                page.insert_text((50, y), part, fontsize=9)
-                y += 12
-    data = doc.tobytes()
-    doc.close()
-    return data
 
 
 def test_text_pdf_pages_keep_numbers():

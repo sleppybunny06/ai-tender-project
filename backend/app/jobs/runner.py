@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.jobs.crawl import JOB_KIND_CRAWL, run_crawl
+from app.files.store import get_file_store
 from app.jobs.queue import claim_next, fail, finish
+from app.reading.pipeline import JOB_KIND_READ, run_reading
 
 log = logging.getLogger(__name__)
 KEEP_AWAKE_SECONDS = 300
@@ -21,7 +23,14 @@ async def _crawl_handler(session: AsyncSession, payload: dict) -> None:
     await run_crawl(session, uuid.UUID(payload["company_id"]), payload["source"])
 
 
-HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {JOB_KIND_CRAWL: _crawl_handler}
+async def _read_handler(session: AsyncSession, payload: dict) -> None:
+    await run_reading(session, get_file_store(), uuid.UUID(payload["analysis_id"]))
+
+
+HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
+    JOB_KIND_CRAWL: _crawl_handler,
+    JOB_KIND_READ: _read_handler,
+}
 
 
 class JobRunner:

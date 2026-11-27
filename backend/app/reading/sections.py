@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from app.reading.convert import PageText
 
 SNIPPET_MAX = 300
+WRAPPED_LINE_MIN = 55  # a line this long that stops mid-sentence was wrapped
 _ITEM = re.compile(
     r"^\s*(?:\(?\d{1,2}[.)]|\(?[a-z][.)]|\(?(?:i{1,3}|iv|vi{0,3}|ix|x{1,2})[.)]|[•●▪\-*])\s+(\S.*)$"
 )
@@ -34,6 +35,18 @@ def is_heading(line: str) -> bool:
     return len(letters) >= 4 and sum(c.isupper() for c in letters) / len(letters) >= 0.6
 
 
+def _continues(previous: str, line: str) -> bool:
+    """Whether a plain line is the wrapped rest of the item above it.
+
+    PDF text loses indentation, so besides an indented line this takes a line that starts mid-
+    sentence (lower case, a digit, a bracket), or any line after a long one that ended mid-sentence.
+    """
+    first = line.strip()[:1]
+    if line[:1].isspace() or first.islower() or first.isdigit() or first in "([":
+        return True
+    return len(previous) >= WRAPPED_LINE_MIN and previous.rstrip()[-1:] not in ".;:!?"
+
+
 def _collect(lines: list[tuple[int, str]], start: int, max_lines: int) -> list[ListItem]:
     items: list[tuple[int, list[str], list[str]]] = []  # page, text parts, original lines
     for page, line in lines[start:start + max_lines]:
@@ -46,7 +59,7 @@ def _collect(lines: list[tuple[int, str]], start: int, max_lines: int) -> list[L
             break
         if not items:
             continue  # an introduction between the heading and the first item
-        if line[:1].isspace() or line.strip()[:1].islower():
+        if _continues(items[-1][2][-1], line):
             items[-1][1].append(line.strip())
             items[-1][2].append(line.strip())
             continue

@@ -60,6 +60,7 @@ def upgrade() -> None:
     sa.Column('kind', sa.String(length=20), nullable=False),
     sa.Column('field_key', sa.String(length=30), nullable=True),
     sa.Column('text', sa.Text(), nullable=False),
+    sa.Column('origin_text', sa.Text(), nullable=True),
     sa.Column('value', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.Column('doc_type', sa.String(length=100), nullable=True),
     sa.Column('years_required', sa.Integer(), nullable=True),

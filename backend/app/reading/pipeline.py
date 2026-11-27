@@ -1,0 +1,382 @@
+"""The read_tender job: convert each document to page text, OCR the pages that need it, apply the
+rules, and fill the tender's empty fields.
+
+Every step commits as it goes (after each file, after each OCR page), so a restart or a Render
+sleep resumes where it stopped. Extraction and finishing commit together.
+"""
+
+import asyncio
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import PurePath
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.activity import log_activity
+from app.config import Settings, get_settings
+from app.files.store import FileStore
+from app.jobs.queue import enqueue
+from app.models import DocumentText, ExtractedItem, StoredFile, Tender, TenderAnalysis, TenderFile
+from app.reading.annexures import Annexure, extract_annexures
+from app.reading.convert import PageText, clean_text, convert, render_png
+from app.reading.eligibility import Criterion, extract_eligibility
+from app.reading.fields import FieldHit, extract_fields
+from app.reading.numbers import IST
+from app.reading.ocr import OcrFailed, OcrUnavailable, ocr_png
+from app.reading.requirements import Requirement, extract_requirements
+from app.reading.sections import normalise
+from app.reading.texts import load_pages, save_pages, text_key
+from app.tenders import service as tenders
+
+JOB_KIND_READ = "read_tender"
+OCR_MISSING = "Scanned pages can't be read on this server (OCR is not installed)."
+FIELD_LABELS = {
+    "value_inr": "Tender value", "emd_inr": "EMD", "tender_fee_inr": "Tender fee",
+    "closing_at": "Bid closing", "opening_at": "Bid opening",
+    "bid_validity_days": "Bid validity", "work_period_days": "Period of work",
+}
+MONEY_KEYS = frozenset({"value_inr", "emd_inr", "tender_fee_inr"})
+DATE_KEYS = frozenset({"closing_at", "opening_at"})
+FieldValue = Decimal | datetime | int
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+# --- Field values as stored in ExtractedItem.value -----------------------------------------------
+
+
+def field_value_json(key: str, value: FieldValue) -> dict:
+    """{"inr": "195100.00"} for money, {"at": iso} for dates, {"days": 90} for periods."""
+    if key in MONEY_KEYS:
+        return {"inr": str(Decimal(value).quantize(Decimal("0.01")))}
+    if key in DATE_KEYS:
+        return {"at": value.isoformat()}
+    return {"days": int(value)}
+
+
+def field_value_from_json(key: str, data: dict | None) -> FieldValue | None:
+    if not data:
+        return None
+    try:
+        if key in MONEY_KEYS:
+            return Decimal(str(data["inr"]))
+        if key in DATE_KEYS:
+            parsed = datetime.fromisoformat(str(data["at"]))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=IST)
+        return int(data["days"])
+    except (KeyError, TypeError, ValueError, InvalidOperation):
+        return None
+
+
+def _indian_grouping(amount: Decimal) -> str:
+    whole, _, fraction = f"{amount:.2f}".partition(".")
+    head, tail = whole[:-3], whole[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    text = ",".join(([head] if head else []) + groups + [tail])
+    return text if fraction == "00" else f"{text}.{fraction}"
+
+
+def field_text(key: str, value: FieldValue) -> str:
+    if key in MONEY_KEYS:
+        shown = f"₹ {_indian_grouping(Decimal(value))}"
+    elif key in DATE_KEYS:
+        shown = value.astimezone(IST).strftime("%d-%m-%Y %H:%M")
+    else:
+        shown = f"{value} days"
+    return f"{FIELD_LABELS[key]}: {shown}"
+
+
+# --- Requesting -----------------------------------------------------------------------------------
+
+
+async def request_reading(
+    session: AsyncSession, tender: Tender, user_id: uuid.UUID | None, trigger: Literal["auto", "manual"]
+) -> TenderAnalysis:
+    """The tender's waiting analysis, or a new one with its job queued. Flushes; the caller commits."""
+    queued = await session.scalar(
+        select(TenderAnalysis)
+        .where(TenderAnalysis.tender_id == tender.id, TenderAnalysis.status == "queued")
+        .order_by(TenderAnalysis.created_at.desc())
+        .limit(1)
+    )
+    if queued is not None:
+        return queued
+    analysis = TenderAnalysis(company_id=tender.company_id, tender_id=tender.id, trigger=trigger, requested_by=user_id)
+    session.add(analysis)
+    await session.flush()
+    await enqueue(session, JOB_KIND_READ, {"analysis_id": str(analysis.id)})
+    return analysis
+
+
+# --- The job ---------------------------------------------------------------------------------------
+
+
+async def run_reading(session: AsyncSession, store: FileStore, analysis_id: uuid.UUID) -> None:
+    """Run (or resume) one analysis. Failures end as status "failed" with a message, never raised.
+
+    Only Exception is caught: cancellation at shutdown propagates, the job stays locked, and the
+    queue reclaims it after a restart, which resumes from what was committed.
+    """
+    analysis = await session.get(TenderAnalysis, analysis_id)
+    if analysis is None or analysis.status not in ("queued", "running"):
+        return
+    try:
+        await _run(session, store, analysis)
+    except Exception as exc:
+        await session.rollback()
+        analysis = await session.get(TenderAnalysis, analysis_id, populate_existing=True)
+        analysis.status, analysis.step, analysis.finished_at = "failed", None, now()
+        analysis.message = f"Reading failed: {exc or type(exc).__name__}"
+        await session.commit()
+
+
+async def _run(session: AsyncSession, store: FileStore, analysis: TenderAnalysis) -> None:
+    settings = get_settings()
+    tender = await session.get(Tender, analysis.tender_id)
+    analysis.status, analysis.step, analysis.message = "running", "convert", None
+    analysis.started_at = analysis.started_at or now()
+    await session.commit()
+
+    files = list(
+        (
+            await session.execute(
+                select(TenderFile, StoredFile)
+                .join(StoredFile, StoredFile.id == TenderFile.stored_file_id)
+                .where(
+                    TenderFile.tender_id == tender.id,
+                    TenderFile.company_id == tender.company_id,
+                    TenderFile.kind == "tender_document",
+                    TenderFile.removed_at.is_(None),
+                )
+                .order_by(TenderFile.created_at, TenderFile.filename)
+            )
+        ).all()
+    )
+
+    texts: dict[uuid.UUID, DocumentText] = {}
+    for _, stored in files:
+        existing = await session.scalar(
+            select(DocumentText).where(DocumentText.company_id == stored.company_id, DocumentText.stored_file_id == stored.id)
+        )
+        texts[stored.id] = existing or await _convert(session, store, stored, settings)
+
+    analysis.step = "ocr"
+    await session.commit()
+    waiting = [(stored, texts[stored.id]) for _, stored in files if texts[stored.id].status == "ocr"]
+    progress = [sum(t.ocr_pages_done for _, t in waiting), sum(t.ocr_pages_total for _, t in waiting)]
+    for stored, doc_text in waiting:
+        await _ocr(session, store, analysis, stored, doc_text, settings, progress)
+
+    analysis.step = "extract"
+    await session.commit()
+    await _extract_and_finish(session, store, analysis, tender, files, texts)
+
+
+async def _convert(session: AsyncSession, store: FileStore, stored: StoredFile, settings: Settings) -> DocumentText:
+    data = await store.get(stored.storage_key)
+    converted = await asyncio.to_thread(convert, data, stored.original_name)
+    del data
+    if converted.unsupported:
+        doc_text = DocumentText(
+            company_id=stored.company_id, stored_file_id=stored.id, status="unsupported", message=converted.unsupported
+        )
+    else:
+        cap = settings.ocr_max_pages_per_file
+        pending = [p for p in converted.pages if p.method == "pending"]
+        for page in pending[cap:]:
+            page.method = "skipped"
+        key = text_key(stored.sha256)
+        await save_pages(store, key, converted.pages)
+        doc_text = DocumentText(
+            company_id=stored.company_id, stored_file_id=stored.id, status="ocr" if pending else "done",
+            page_count=len(converted.pages), ocr_pages_total=min(len(pending), cap), text_key=key,
+            message=f"Only the first {cap} scanned pages are read." if len(pending) > cap else None,
+        )
+    session.add(doc_text)
+    await session.commit()
+    return doc_text
+
+
+async def _ocr(
+    session: AsyncSession, store: FileStore, analysis: TenderAnalysis, stored: StoredFile, doc_text: DocumentText,
+    settings: Settings, progress: list[int],
+) -> None:
+    pages = await load_pages(store, doc_text.text_key)
+    is_pdf = PurePath(stored.original_name).suffix.lower() == ".pdf"
+    data: bytes | None = None
+    for page in pages:
+        if page.method != "pending":
+            continue
+        if data is None:
+            data = await store.get(stored.storage_key)
+        try:
+            png = await asyncio.to_thread(render_png, data, page.page, settings.ocr_dpi) if is_pdf else data
+        except Exception:  # a damaged page can't be drawn; the rest of the file still can
+            page.method = "skipped"
+        else:
+            try:
+                text = await ocr_png(png, settings.ocr_languages, settings.ocr_timeout_seconds)
+            except OcrUnavailable:
+                for rest in pages:
+                    if rest.method == "pending":
+                        rest.method = "skipped"
+                doc_text.message = OCR_MISSING
+                await save_pages(store, doc_text.text_key, pages)
+                break
+            except OcrFailed:
+                page.method = "skipped"
+            else:
+                page.text, page.method = clean_text(text), "ocr"
+        await save_pages(store, doc_text.text_key, pages)
+        doc_text.ocr_pages_done += 1
+        progress[0] += 1
+        analysis.message = f"Reading scanned pages: {progress[0]} of {progress[1]}"
+        await session.commit()
+    doc_text.status = "done"
+    await session.commit()
+
+
+@dataclass
+class _Found:
+    fields: list[tuple[TenderFile, FieldHit]]
+    requirements: list[tuple[TenderFile, Requirement]]
+    criteria: list[tuple[TenderFile, Criterion]]
+    annexures: list[tuple[TenderFile, Annexure]]
+
+
+def _apply_rules(per_file: list[tuple[TenderFile, list[PageText]]]) -> _Found:
+    """Rules over every file in order: the first hit per field wins, lists are de-duplicated."""
+    found = _Found([], [], [], [])
+    seen_fields: set[str] = set()
+    seen: dict[str, set[str]] = {"required_document": set(), "eligibility": set(), "annexure": set()}
+
+    def first(kind: str, text: str) -> bool:
+        key = normalise(text)
+        if key in seen[kind]:
+            return False
+        seen[kind].add(key)
+        return True
+
+    for tender_file, pages in per_file:
+        for hit in extract_fields(pages):
+            if hit.key not in seen_fields:
+                seen_fields.add(hit.key)
+                found.fields.append((tender_file, hit))
+        found.requirements += [(tender_file, r) for r in extract_requirements(pages) if first("required_document", r.text)]
+        found.criteria += [(tender_file, c) for c in extract_eligibility(pages) if first("eligibility", c.text)]
+        found.annexures += [(tender_file, a) for a in extract_annexures(pages) if first("annexure", a.title)]
+    return found
+
+
+async def _extract_and_finish(
+    session: AsyncSession, store: FileStore, analysis: TenderAnalysis, tender: Tender,
+    files: list[tuple[TenderFile, StoredFile]], texts: dict[uuid.UUID, DocumentText],
+) -> None:
+    per_file: list[tuple[TenderFile, list[PageText]]] = []
+    ocr_pages = 0
+    for tender_file, stored in files:
+        doc_text = texts[stored.id]
+        if not doc_text.text_key:
+            continue
+        pages = await load_pages(store, doc_text.text_key)
+        ocr_pages += sum(p.method == "ocr" for p in pages)
+        per_file.append((tender_file, [p for p in pages if p.method in ("text", "ocr")]))
+    found = await asyncio.to_thread(_apply_rules, per_file)
+
+    stamp = now()
+    current = list(
+        await session.scalars(
+            select(ExtractedItem).where(ExtractedItem.tender_id == tender.id, ExtractedItem.superseded_at.is_(None))
+        )
+    )
+    superseded = [i for i in current if i.source == "rule" and not i.user_edited and i.removed_at is None]
+    for item in superseded:
+        item.superseded_at = stamp
+    # The team's work wins: their edited or added items, and items they removed, are not added again.
+    owned = [i for i in current if i.removed_at is not None or i.source == "user" or i.user_edited]
+    blocked_texts = {(i.kind, normalise(t)) for i in owned if i.kind != "field" for t in (i.text, i.origin_text) if t}
+    blocked_fields = {i.field_key for i in owned if i.kind == "field" and i.field_key}
+    choices = {
+        normalise(i.origin_text or i.text): (i.checklist_choice, i.chosen_library_document_id)
+        for i in superseded
+        if i.kind == "required_document" and (i.checklist_choice != "auto" or i.chosen_library_document_id)
+    }
+
+    def item(tender_file: TenderFile, kind: str, text: str, page: int, snippet: str, **extra) -> ExtractedItem:
+        return ExtractedItem(
+            company_id=tender.company_id, tender_id=tender.id, analysis_id=analysis.id, kind=kind, text=text,
+            origin_text=text, tender_file_id=tender_file.id, page=page, snippet=snippet, source="rule", **extra,
+        )
+
+    new_fields: dict[str, tuple[ExtractedItem, FieldHit]] = {}
+    new_items: list[ExtractedItem] = []
+    for tender_file, hit in found.fields:
+        if hit.key not in blocked_fields:
+            text = field_text(hit.key, hit.value)
+            created = item(tender_file, "field", text, hit.page, hit.snippet, field_key=hit.key, value=field_value_json(hit.key, hit.value))
+            new_fields[hit.key] = (created, hit)
+            new_items.append(created)
+    for tender_file, req in found.requirements:
+        if ("required_document", normalise(req.text)) in blocked_texts:
+            continue
+        choice, chosen = choices.get(normalise(req.text), ("auto", None))
+        new_items.append(
+            item(
+                tender_file, "required_document", req.text, req.page, req.snippet, doc_type=req.doc_type,
+                years_required=req.years_required, needs_review=not req.from_list, checklist_choice=choice,
+                chosen_library_document_id=chosen,
+            )
+        )
+    for tender_file, criterion in found.criteria:
+        if ("eligibility", normalise(criterion.text)) not in blocked_texts:
+            new_items.append(item(tender_file, "eligibility", criterion.text, criterion.page, criterion.snippet))
+    for tender_file, annexure in found.annexures:
+        if ("annexure", normalise(annexure.title)) not in blocked_texts:
+            new_items.append(item(tender_file, "annexure", annexure.title, annexure.page, annexure.snippet))
+    session.add_all(new_items)
+    await session.flush()
+
+    # Fill empty tender fields. A value this job filled earlier is refreshed, unless the team has
+    # changed it since; a value from the portal or the team is never overwritten.
+    filled = dict((tender.raw or {}).get("filled_from_documents") or {})
+    superseded_by_id = {str(i.id): i for i in superseded}
+    for key, (created, hit) in new_fields.items():
+        value = getattr(tender, key)
+        previous = superseded_by_id.get(filled.get(key, ""))
+        if value is None or (previous is not None and field_value_from_json(key, previous.value) == value):
+            setattr(tender, key, hit.value)
+            filled[key] = str(created.id)
+        elif previous is not None:
+            filled.pop(key, None)
+    tender.raw = {**(tender.raw or {}), "filled_from_documents": filled}
+
+    counts = {
+        "values": len(found.fields), "required_documents": len(found.requirements),
+        "eligibility": len(found.criteria), "annexures": len(found.annexures),
+    }
+    analysis.status, analysis.step, analysis.finished_at = "done", None, now()
+    analysis.message = (
+        f"Read {len(per_file)} files ({ocr_pages} pages by OCR). Found {counts['values']} values, "
+        f"{counts['required_documents']} required documents, {counts['eligibility']} eligibility criteria, "
+        f"{counts['annexures']} annexures."
+    )
+    if tender.status == "documents_received":
+        previous_status = await tenders.change_status(session, tender, "analysed")
+        await log_activity(
+            session, company_id=tender.company_id, user_id=analysis.requested_by, action="tender.status_changed",
+            entity_type="tender", entity_id=tender.id, details={"from": previous_status, "to": "analysed"},
+        )
+    await log_activity(
+        session, company_id=tender.company_id, user_id=analysis.requested_by, action="tender.documents_read",
+        entity_type="tender", entity_id=tender.id, details={"analysis_id": str(analysis.id), **counts},
+    )
+    await session.commit()

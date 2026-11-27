@@ -266,6 +266,9 @@ class ExtractedItem(TimestampMixin, Base):
     kind: Mapped[str] = mapped_column(String(20))  # ITEM_KINDS
     field_key: Mapped[str | None] = mapped_column(String(30))  # FIELD_KEYS, for kind "field"
     text: Mapped[str] = mapped_column(Text)
+    # The text as the rules first read it (rule items only). A user's edit changes `text`, not this,
+    # so reading again recognises the edited item and doesn't add the original back.
+    origin_text: Mapped[str | None] = mapped_column(Text)
     value: Mapped[dict | None] = mapped_column(JSONB)
     doc_type: Mapped[str | None] = mapped_column(String(100))
     years_required: Mapped[int | None] = mapped_column(Integer)

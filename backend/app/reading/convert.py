@@ -58,7 +58,7 @@ def looks_garbled(text: str) -> bool:
     return not (letters and devanagari / letters >= 0.10)
 
 
-def _clean(text: str) -> str:
+def clean_text(text: str) -> str:
     """Drop control characters (Postgres can't store NUL) and trailing spaces."""
     text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
     return "\n".join(line.rstrip() for line in text.split("\n")).strip()
@@ -86,7 +86,7 @@ def _pdf(data: bytes) -> Converted:
         pages = []
         for index in range(doc.page_count):
             try:
-                text = _clean(doc.load_page(index).get_text("text"))
+                text = clean_text(doc.load_page(index).get_text("text"))
             except Exception:
                 text = ""
             if len(re.sub(r"\s", "", text)) < MIN_TEXT_CHARS or looks_garbled(text):
@@ -105,7 +105,7 @@ def _xlsx(data: bytes) -> Converted:
         for number, ws in enumerate(wb.worksheets, start=1):
             lines = [f"Sheet: {ws.title}"]
             lines += [line for row in ws.iter_rows(values_only=True) if (line := _row_line(row))]
-            pages.append(PageText(number, _clean("\n".join(lines)), "text"))
+            pages.append(PageText(number, clean_text("\n".join(lines)), "text"))
         return Converted(pages, None)
     finally:
         wb.close()
@@ -120,7 +120,7 @@ def _xls(data: bytes) -> Converted:
         for number, sheet in enumerate(book.sheets(), start=1):
             lines = [f"Sheet: {sheet.name}"]
             lines += [line for r in range(sheet.nrows) if (line := _row_line(sheet.row_values(r)))]
-            pages.append(PageText(number, _clean("\n".join(lines)), "text"))
+            pages.append(PageText(number, clean_text("\n".join(lines)), "text"))
         return Converted(pages, None)
     finally:
         book.release_resources()
@@ -140,7 +140,7 @@ def _docx(data: bytes) -> Converted:
                     cells.append(text)
             if cells:
                 lines.append(" | ".join(cells))
-    return Converted([PageText(1, _clean("\n".join(lines)), "text")], None)
+    return Converted([PageText(1, clean_text("\n".join(lines)), "text")], None)
 
 
 def _plain(data: bytes) -> Converted:
@@ -148,7 +148,7 @@ def _plain(data: bytes) -> Converted:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("cp1252", errors="replace")
-    return Converted([PageText(1, _clean(text), "text")], None)
+    return Converted([PageText(1, clean_text(text), "text")], None)
 
 
 def convert(data: bytes, filename: str) -> Converted:
