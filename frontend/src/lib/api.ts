@@ -76,7 +76,7 @@ export function apiGet<T>(path: string): Promise<T> {
   return request<T>(`/api/backend/${path}`, { headers: { accept: "application/json" } });
 }
 
-export function apiSend<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+export function apiSend<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   return request<T>(`/api/backend/${path}`, {
     method,
     headers: { ...CSRF_HEADERS, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },

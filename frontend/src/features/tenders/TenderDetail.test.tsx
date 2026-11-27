@@ -9,7 +9,11 @@ import { TenderDetail } from "./TenderDetail";
 
 vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
 
-const serve = (t: ReturnType<typeof tender>) => server.use(http.get(backend(`tenders/${t.id}`), () => HttpResponse.json(t)));
+const serve = (t: ReturnType<typeof tender>) =>
+  server.use(
+    http.get(backend(`tenders/${t.id}`), () => HttpResponse.json(t)),
+    http.get(backend("active-tender"), () => HttpResponse.json(null)),
+  );
 
 const fact = (label: string) => screen.getByText(label, { selector: "dt" }).nextElementSibling;
 
@@ -26,6 +30,12 @@ describe("TenderDetail", () => {
     expect(fact("Bid validity")).toHaveTextContent("30 days");
     expect(screen.getByText("Tendernotice_1.pdf")).toBeInTheDocument();
     expect(screen.getByText("BOQ_164278.xls")).toBeInTheDocument();
+  });
+
+  it("shows Get documents for a shortlisted tender", async () => {
+    serve(tender({ status: "shortlisted" }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByRole("button", { name: "Get documents" })).toBeInTheDocument();
   });
 
   it("shows EMD exempt", async () => {
