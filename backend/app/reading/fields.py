@@ -32,10 +32,11 @@ _LABELS: dict[str, list[str]] = {
     "closing_at": [
         r"Bid\s+End\s+Date\s*/\s*Time", r"Bid\s+Submission\s+End\s+Date", r"Bid\s+Due\s+Date",
         r"Last\s+Date\s+(?:and\s+Time\s+)?(?:of|for)\s+(?:Online\s+)?(?:Bid\s+)?Submission",
+        r"(?:ई\s*-\s*)?निविदा\s+प्राप्ति\s+की\s+(?:अंतिम\s+)?तिथि(?:\s+एवं\s+समय)?",  # Hindi NIC notices
     ],
     "opening_at": [
         r"Bid\s+Opening\s+Date\s*/\s*Time", r"Bid\s+Opening\s+Date", r"Technical\s+Bid\s+Opening\s+Date",
-        r"Date\s+of\s+Opening",
+        r"Date\s+of\s+Opening", r"(?:ई\s*-\s*)?निविदा\s+खोलने\s+की\s+तिथि(?:\s+एवं\s+समय)?",
     ],
     "bid_validity_days": [
         r"Bid\s+Offer\s+Validity(?:\s*\(\s*From\s+End\s+Date\s*\))?", r"Bid\s+Validity\s*\(\s*Days\s*\)", r"Bid\s+Validity",
@@ -49,7 +50,7 @@ LABEL_PATTERNS: dict[str, re.Pattern] = {
 }
 _PARSERS: dict[str, Callable[[str], Decimal | datetime | int | None]] = {
     "emd_inr": parse_inr, "value_inr": parse_inr, "tender_fee_inr": parse_inr,
-    "closing_at": parse_datetime_ist, "opening_at": parse_datetime_ist,
+    "closing_at": lambda text: parse_datetime_ist(text, range_end=True), "opening_at": parse_datetime_ist,
     "bid_validity_days": parse_days, "work_period_days": parse_days,
 }
 # What may follow a label on its line when the value itself is on the next line.

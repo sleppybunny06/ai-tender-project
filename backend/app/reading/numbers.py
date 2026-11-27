@@ -17,6 +17,10 @@ _DATE = re.compile(
     r"(?:\s*(?:,|at)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\b\.?)?)?"
 )
 _DAYS = re.compile(r"(\d+)\s*\(?\s*(days?|months?|years?|yrs?)?", re.IGNORECASE)
+# Hindi notices write "11.12.2026 अपराह्न 02:00 बजे" (afternoon) or "पूर्वाह्न 11:00" (forenoon); OCR
+# spells the words in several ways and sometimes drops the colon ("अपराहन 500").
+_HINDI_TIME = re.compile(r"^\s*(?:को\s*)?(अपरा\S*|सायं|पूर्वा\S*|प्रातः)\s*(\d{1,2})[:.]?(\d{2})")
+_RANGE = re.compile(r"\bto\b|\btill\b|\bupto\b|से", re.IGNORECASE)
 
 
 def parse_inr(text: str) -> Decimal | None:
@@ -36,12 +40,19 @@ def parse_inr(text: str) -> Decimal | None:
     return amount
 
 
-def parse_datetime_ist(text: str) -> datetime | None:
-    """A day-first date, with an optional time, as an Asia/Kolkata datetime (date only → 00:00)."""
-    match = _DATE.search(text)
-    if match is None:
+def parse_datetime_ist(text: str, *, range_end: bool = False) -> datetime | None:
+    """A day-first date, with an optional time, as an Asia/Kolkata datetime (date only → 00:00).
+
+    With `range_end`, "from 25.11.2026 to 09.12.2026" gives the second date (a closing date).
+    """
+    matches = list(_DATE.finditer(text))
+    if not matches:
         return None
+    match = matches[-1] if range_end and len(matches) > 1 and _RANGE.search(text) else matches[0]
     day, month_text, year, hour, minute, second, half = match.groups()
+    if hour is None and (hindi := _HINDI_TIME.match(text[match.end():])):
+        word, hour, minute = hindi.groups()
+        half = "p" if word.startswith(("अपरा", "सायं")) else "a"
     month = int(month_text) if month_text.isdigit() else _MONTHS.get(month_text[:3].lower())
     if month is None:
         return None

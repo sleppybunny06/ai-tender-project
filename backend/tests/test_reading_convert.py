@@ -124,3 +124,14 @@ def test_damaged_spreadsheet_or_word_file_unsupported():
     assert convert(b"PK\x03\x04 not a workbook", "boq.xlsx").unsupported == "This file is damaged and can't be read."
     assert convert(b"not a word file", "nit.docx").unsupported == "This file is damaged and can't be read."
     assert convert(b"not an xls", "boq.xls").unsupported == "This file is damaged and can't be read."
+
+
+def test_scanned_page_with_signature_text_needs_ocr():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    scan = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 80), False)
+    scan.clear_with(200)
+    page.insert_image(page.rect, pixmap=scan)
+    page.insert_text((300, 800), "Digitally signed by A. Officer Date: 2026.11.27 16:01:25 IST Location: Jharkhand-JH", fontsize=6)
+    result = convert(doc.tobytes(), "Tendernotice_1.pdf")
+    assert result.pages == [PageText(page=1, text="", method="pending")]

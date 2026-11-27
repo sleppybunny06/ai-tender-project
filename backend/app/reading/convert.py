@@ -21,6 +21,9 @@ DAMAGED = "This file is damaged and can't be read."
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
 
 MIN_TEXT_CHARS = 40  # fewer non-space characters than this on a PDF page means it is a scan
+# A page mostly covered by an image with only this much text is a scan with a stamp on it: NIC
+# portals add "Digitally signed by ... Date ... Location ..." as real text over the scanned page.
+SCAN_TEXT_MAX = 300
 # Common English words: real English text has many of them; legacy-font Hindi (Kruti Dev) read as
 # Latin letters has almost none.
 COMMON_WORDS = frozenset(
@@ -86,14 +89,27 @@ def _pdf(data: bytes) -> Converted:
         pages = []
         for index in range(doc.page_count):
             try:
-                text = clean_text(doc.load_page(index).get_text("text"))
+                page = doc.load_page(index)
+                text = clean_text(page.get_text("text"))
             except Exception:
-                text = ""
-            if len(re.sub(r"\s", "", text)) < MIN_TEXT_CHARS or looks_garbled(text):
+                page, text = None, ""
+            chars = len(re.sub(r"\s", "", text))
+            scanned = chars < MIN_TEXT_CHARS or (chars < SCAN_TEXT_MAX and page is not None and _image_cover(page) >= 0.5)
+            if scanned or looks_garbled(text):
                 pages.append(PageText(index + 1, "", "pending"))
             else:
                 pages.append(PageText(index + 1, text, "text"))
         return Converted(pages, None)
+
+
+def _image_cover(page) -> float:
+    """The share of the page covered by images (a scan, perhaps under a digital-signature stamp)."""
+    try:
+        area = abs(page.rect)
+        covered = sum(abs(pymupdf.Rect(info["bbox"]) & page.rect) for info in page.get_image_info())
+        return min(1.0, covered / area) if area else 0.0
+    except Exception:
+        return 0.0
 
 
 def _xlsx(data: bytes) -> Converted:

@@ -106,3 +106,22 @@ def test_gem_goods_eligibility():
 @pytest.mark.parametrize("name", [SERVICE, GOODS])
 def test_gem_bids_have_no_annexures(name):
     assert extract_annexures(list(pages(name))) == []
+
+
+NOTICE_PDF = "jh_121588_notice_scanned.pdf"  # Jharkhand 2026_RDSPL_121588_1, a scanned Hindi NIT
+NOTICE_OCR = "jh_121588_notice_ocr.txt"  # what Tesseract (eng+hin, in the image) reads from it
+
+
+def test_scanned_notice_with_signature_stamp_goes_to_ocr():
+    converted = convert((FIXTURES / NOTICE_PDF).read_bytes(), NOTICE_PDF)
+    assert [p.method for p in converted.pages] == ["pending", "pending"]
+
+
+def test_hindi_notice_dates_from_ocr_text():
+    from tests.reading_fixtures import pages_from_fixture
+
+    hits = {h.key: h.value for h in extract_fields(pages_from_fixture(NOTICE_OCR))}
+    assert hits == {
+        "closing_at": datetime(2026, 12, 9, 17, 0, tzinfo=IST),
+        "opening_at": datetime(2026, 12, 11, 14, 0, tzinfo=IST),
+    }

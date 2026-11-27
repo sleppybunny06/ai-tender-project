@@ -17,7 +17,7 @@ _HEADING_LEAD = re.compile(
 # Before a label: an optional serial number, then an optional Hindi label ending in "/" (GeM writes
 # "हिंदी/English"; its Hindi often comes out with stray Latin letters, so any text containing
 # Devanagari counts), or a bare "/" when the Hindi sits on the line above.
-LABEL_PREFIX = r"^\s*(?:\(?[0-9ivxa-h]{1,4}[.)]\s+)?(?:[^\n]*[ऀ-ॿ][^\n]*/\s*|/\s*)?"
+LABEL_PREFIX = r"^\s*(?:\(?[0-9ivxa-h]{1,4}[.),]+\s*)?(?:[^\n]*[ऀ-ॿ][^\n]*/\s*|/\s*)?"
 LABEL_SPAN = 3  # GeM wraps a long label over up to three lines
 _PAGE_NUMBER = re.compile(r"^\s*(?:page\s*)?\d{1,4}(?:\s*(?:of|/)\s*\d{1,4})?\s*$", re.IGNORECASE)
 _TRAILING = re.compile(r"[\s.;:,]+$")

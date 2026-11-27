@@ -103,3 +103,15 @@ def test_values_that_cannot_be_stored_are_ignored():
     page = PageText(1, "Tender Value : 2026123456789012\nBid Validity : 99999999999 days\nEMD Amount : 5,000", "text")
     hits = by_key(extract_fields([page]))
     assert set(hits) == {"emd_inr"}
+
+
+def test_parse_datetime_hindi_time_of_day():
+    assert parse_datetime_ist("11.12.2026 अपराहून 02:00 बजे") == datetime(2026, 12, 11, 14, 0, tzinfo=IST)
+    assert parse_datetime_ist("09.12.2026 को अपराह्न 5:00 बजे तक") == datetime(2026, 12, 9, 17, 0, tzinfo=IST)
+    assert parse_datetime_ist("09.12.2026 को अपराहन 500 aH तक") == datetime(2026, 12, 9, 17, 0, tzinfo=IST)
+    assert parse_datetime_ist("09.12.2026 पूर्वाह्न 11:30") == datetime(2026, 12, 9, 11, 30, tzinfo=IST)
+
+
+def test_closing_takes_the_end_of_a_date_range():
+    page = PageText(1, "ई-निविदा प्राप्ति की तिथि एवं समय -दिनांक 25.11.2026 से दिनांक 09.12.2026 को अपराहन 5:00 बजे तक", "text")
+    assert by_key(extract_fields([page]))["closing_at"].value == datetime(2026, 12, 9, 17, 0, tzinfo=IST)
