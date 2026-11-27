@@ -187,3 +187,34 @@ async def test_storage_usage_endpoint(fclient, session, company, admin_user, aut
         "percent": pytest.approx(len(pdf()) / get_settings().storage_quota_bytes * 100, abs=0.1),
         "level": "ok",
     }
+
+
+async def test_browser_duplicate_suffix_counts_as_received(fclient, session, company, admin_user, auth_headers):
+    # Every NIC tender lists Tendernotice_1.pdf; from the second download on, browsers save it as
+    # "Tendernotice_1 (1).pdf" (Chrome/Edge) or "Tendernotice_1(1).pdf" (Firefox).
+    t = await make_tender(session, company, expected=["Tendernotice_1.pdf", "BOQ_1.xls", "Corr (2).pdf"])
+    r = await upload(fclient, auth_headers(admin_user), t.id, ("Tendernotice_1 (1).pdf", pdf(1)), ("BOQ_1(12).XLS", b"boq"), ("Corr (2).pdf", pdf(2)))
+    ids = {f["filename"]: f["id"] for f in r.json()["attached"]}
+    listed = (await fclient.get(f"/tenders/{t.id}/files", headers=auth_headers(admin_user))).json()
+    assert [(e["name"], e["received"], e["file_id"]) for e in listed["expected"]] == [
+        ("Tendernotice_1.pdf", True, ids["Tendernotice_1 (1).pdf"]),
+        ("BOQ_1.xls", True, ids["BOQ_1(12).XLS"]),
+        ("Corr (2).pdf", True, ids["Corr (2).pdf"]),  # a real "(2)" in the expected name still matches exactly
+    ]
+    assert listed["unexpected"] == []
+
+
+async def test_reupload_same_bytes_takes_new_name_and_kind(fclient, session, company, admin_user, auth_headers):
+    t = await make_tender(session, company, expected=["NIT.pdf"])
+    h = auth_headers(admin_user)
+    first = (await upload(fclient, h, t.id, ("download.pdf", pdf(1)), kind="extra")).json()["attached"][0]
+    got = (await fclient.get(f"/tenders/{t.id}", headers=h)).json()
+    assert got["status"] == "new"
+
+    again = (await upload(fclient, h, t.id, ("NIT.pdf", pdf(1)))).json()["attached"][0]
+    assert again["id"] == first["id"]  # still one attachment, not a duplicate
+    assert (again["filename"], again["kind"]) == ("NIT.pdf", "tender_document")
+    listed = (await fclient.get(f"/tenders/{t.id}/files", headers=h)).json()
+    assert [(f["filename"], f["kind"]) for f in listed["files"]] == [("NIT.pdf", "tender_document")]
+    assert listed["expected"] == [{"name": "NIT.pdf", "received": True, "file_id": first["id"]}]
+    assert (await fclient.get(f"/tenders/{t.id}", headers=h)).json()["status"] == "documents_received"

@@ -1,5 +1,6 @@
 """Tender attachments, signed download links and the storage meter."""
 
+import re
 import uuid
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -35,6 +36,22 @@ STATUSES_BEFORE_DOCUMENTS = ("new", "shortlisted")
 
 def normalise_name(name: str) -> str:
     return " ".join(name.lower().split())
+
+
+# A browser saving a second file of the same name adds " (1)" (Chrome, Edge) or "(1)" (Firefox)
+# before the extension. Every NIC tender lists Tendernotice_1.pdf, so this is the common case.
+_BROWSER_COPY = re.compile(r"\s*\(\d{1,3}\)(\.[^.]*)?$")
+
+
+def _without_browser_copy(name: str) -> str:
+    return _BROWSER_COPY.sub(lambda m: m.group(1) or "", name)
+
+
+def _find_match(files: list[TenderFileOut], expected_name: str) -> TenderFileOut | None:
+    """An exact (case/space-insensitive) match wins; otherwise a browser-renamed copy."""
+    wanted = normalise_name(expected_name)
+    exact = next((f for f in files if normalise_name(f.filename) == wanted), None)
+    return exact or next((f for f in files if _without_browser_copy(normalise_name(f.filename)) == wanted), None)
 
 
 async def _tender_or_404(session: AsyncSession, company_id: uuid.UUID, tender_id: uuid.UUID) -> Tender:
@@ -73,6 +90,7 @@ async def upload_files(
     tender = await _tender_or_404(session, user.company_id, tender_id)
     cap = get_settings().max_upload_bytes
     attached_ids: list[uuid.UUID] = []
+    renamed: list[dict[str, str]] = []
     rejected: list[RejectedFile] = []
     skipped: list[str] = []
 
@@ -105,6 +123,13 @@ async def upload_files(
                 )
                 session.add(existing)
                 await session.flush()
+            elif existing.filename != ingested.filename or existing.kind != kind:
+                # Same bytes uploaded again under another name or kind (e.g. renamed to match the
+                # portal's list): the one attachment takes what the user just asked for.
+                renamed.append({"from": existing.filename, "to": ingested.filename, "kind": kind})
+                existing.filename = ingested.filename
+                existing.kind = kind
+                await session.flush()
             if existing.id not in attached_ids:
                 attached_ids.append(existing.id)
 
@@ -114,7 +139,8 @@ async def upload_files(
         ]
         await log_activity(
             session, company_id=user.company_id, user_id=user.id, action="tender.files_uploaded",
-            entity_type="tender", entity_id=tender.id, details={"filenames": filenames, "kind": kind},
+            entity_type="tender", entity_id=tender.id,
+            details={"filenames": filenames, "kind": kind, **({"renamed": renamed} if renamed else {})},
         )
         if kind == "tender_document":
             tender.documents_changed = False
@@ -140,7 +166,7 @@ async def list_files(tender_id: uuid.UUID, user: CurrentUser, session: SessionDe
     expected: list[ExpectedDocument] = []
     matched: set[uuid.UUID] = set()
     for name in tender.expected_documents or []:
-        hit = next((f for f in documents if normalise_name(f.filename) == normalise_name(name)), None)
+        hit = _find_match(documents, name)
         if hit is not None:
             matched.add(hit.id)
         expected.append(ExpectedDocument(name=name, received=hit is not None, file_id=hit.id if hit else None))
