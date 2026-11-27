@@ -14,6 +14,8 @@ export class ApiError extends Error {
     public status: number,
     public detail: string,
     public retryAfter?: number,
+    /** Validation messages by field path, e.g. {"pan": "...", "turnover.0.year": "..."} (422 only). */
+    public fields: Record<string, string> = {},
   ) {
     super(detail);
   }
@@ -21,18 +23,30 @@ export class ApiError extends Error {
 
 type ValidationItem = { loc?: (string | number)[]; msg?: string };
 
+// Pydantic prefixes messages raised by validators with "Value error, ".
+const cleanMsg = (msg: unknown) => String(msg ?? "").replace(/^Value error, /, "");
+
+function validationItems(body: unknown): { field: string; msg: string }[] {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (!Array.isArray(detail)) return [];
+  return (detail as ValidationItem[]).map((d) => ({ field: (d.loc ?? []).filter((p) => p !== "body").join("."), msg: cleanMsg(d.msg) }));
+}
+
 function readableDetail(body: unknown, status: number): string {
   const detail = (body as { detail?: unknown } | null)?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) {
-    return (detail as ValidationItem[])
-      .map((d) => {
-        const field = (d.loc ?? []).filter((p) => p !== "body").join(".");
-        return field ? `${field}: ${d.msg}` : String(d.msg);
-      })
+    return validationItems(body)
+      .map(({ field, msg }) => (field ? `${field}: ${msg}` : msg))
       .join("; ");
   }
   return `Request failed (${status})`;
+}
+
+function fieldErrors(body: unknown): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const { field, msg } of validationItems(body)) if (field && !(field in fields)) fields[field] = msg;
+  return fields;
 }
 
 /** Only same-site paths are allowed as a post-login destination (no open redirects). Parsing with
@@ -59,7 +73,7 @@ async function handle<T>(res: Response): Promise<T> {
     goTo(`/login?next=${encodeURIComponent(window.location.pathname)}`);
   }
   const retry = Number(res.headers.get("retry-after"));
-  throw new ApiError(res.status, readableDetail(body, res.status), Number.isFinite(retry) && retry > 0 ? retry : undefined);
+  throw new ApiError(res.status, readableDetail(body, res.status), Number.isFinite(retry) && retry > 0 ? retry : undefined, fieldErrors(body));
 }
 
 async function request<T>(url: string, init: RequestInit): Promise<T> {
@@ -76,7 +90,7 @@ export function apiGet<T>(path: string): Promise<T> {
   return request<T>(`/api/backend/${path}`, { headers: { accept: "application/json" } });
 }
 
-export function apiSend<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+export function apiSend<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
   return request<T>(`/api/backend/${path}`, {
     method,
     headers: { ...CSRF_HEADERS, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },

@@ -1,4 +1,4 @@
-import type { LibraryDocument, Tender, TenderFile, TenderFiles } from "@/lib/types";
+import type { CompanyProfile, LibraryDocument, Tender, TenderFile, TenderFiles } from "@/lib/types";
 
 export function tender(overrides: Partial<Tender> = {}): Tender {
   return {
@@ -79,3 +79,28 @@ export const usage = (percent: number, level: "ok" | "warn" | "critical" = "ok")
   percent,
   level,
 });
+
+export function companyProfile(overrides: Partial<CompanyProfile> = {}): CompanyProfile {
+  return {
+    id: "p1",
+    legal_name: "Example Infra Pvt Ltd",
+    registered_address: "12 Main Road, Ranchi 834001",
+    pan: "ABCDE1234F",
+    gstin: "20ABCDE1234F1Z5",
+    cin: null,
+    udyam: null,
+    year_of_incorporation: 2015,
+    signatory_name: "A. Kumar",
+    signatory_designation: "Director",
+    phone: "+91 90000 00000",
+    email: "bids@example.com",
+    bank_account_name: "Example Infra Pvt Ltd",
+    bank_account_number: "000011112222",
+    bank_ifsc: "SBIN0001234",
+    bank_name_branch: "SBI, Main Road Ranchi",
+    turnover: [{ year: "2024-25", amount_inr: "12500000.50" }],
+    extras: { "EPF code": "JH/RNC/0000000" },
+    updated_at: "2026-11-27T05:30:00Z",
+    ...overrides,
+  };
+}

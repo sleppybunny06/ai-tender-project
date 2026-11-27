@@ -66,6 +66,39 @@ describe("apiSend", () => {
     expect(err.detail).toBe("password: String should have at least 10 characters; email: value is not a valid email address");
   });
 
+  it("api_error_maps_422_fields_by_path", async () => {
+    let csrf: string | null = null;
+    server.use(
+      http.put(backend("company/profile"), ({ request }) => {
+        csrf = request.headers.get("x-requested-with");
+        return HttpResponse.json(
+          {
+            detail: [
+              { loc: ["body", "pan"], msg: "Value error, PAN format is not valid" },
+              { loc: ["body", "turnover", 0, "year"], msg: "Value error, year must be a financial year like 2024-25" },
+              { loc: ["query"], msg: "odd" },
+            ],
+          },
+          { status: 422 },
+        );
+      }),
+    );
+    const err = (await apiSend("PUT", "company/profile", {}).catch((e) => e)) as ApiError;
+    expect(csrf).toBe("tender-app");
+    expect(err.fields).toEqual({
+      pan: "PAN format is not valid",
+      "turnover.0.year": "year must be a financial year like 2024-25",
+      query: "odd",
+    });
+    expect(err.detail).toBe("pan: PAN format is not valid; turnover.0.year: year must be a financial year like 2024-25; query: odd");
+  });
+
+  it("has no field errors for plain failures", async () => {
+    server.use(http.post(backend("y"), () => HttpResponse.json({ detail: "nope" }, { status: 400 })));
+    const err = (await apiSend("POST", "y").catch((e) => e)) as ApiError;
+    expect(err.fields).toEqual({});
+  });
+
   it("reads Retry-After", async () => {
     server.use(http.post(backend("x"), () => HttpResponse.json({ detail: "slow down" }, { status: 429, headers: { "retry-after": "42" } })));
     const err = (await apiSend("POST", "x").catch((e) => e)) as ApiError;

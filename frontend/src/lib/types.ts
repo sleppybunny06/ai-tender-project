@@ -147,3 +147,30 @@ export interface LibraryDocument {
   expires_soon: boolean;
   created_at: string;
 }
+
+export interface TurnoverYear {
+  year: string;
+  amount_inr: string;
+}
+
+export interface CompanyProfile {
+  id: string;
+  legal_name: string | null;
+  registered_address: string | null;
+  pan: string | null;
+  gstin: string | null;
+  cin: string | null;
+  udyam: string | null;
+  year_of_incorporation: number | null;
+  signatory_name: string | null;
+  signatory_designation: string | null;
+  phone: string | null;
+  email: string | null;
+  bank_account_name: string | null;
+  bank_account_number: string | null;
+  bank_ifsc: string | null;
+  bank_name_branch: string | null;
+  turnover: TurnoverYear[];
+  extras: Record<string, string>;
+  updated_at: string | null;
+}
