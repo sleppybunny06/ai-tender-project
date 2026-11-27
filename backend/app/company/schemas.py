@@ -1,0 +1,131 @@
+import re
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, field_validator
+
+from app.tenders.schemas import IST
+
+PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+FY_RE = re.compile(r"^(\d{4})-(\d{2})$")
+MAX_TURNOVER_YEARS = 10
+MAX_EXTRAS = 50
+MAX_EXTRA_KEY = 100
+
+
+def _blank_to_none(value):
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    return value
+
+
+def _id_format(pattern: re.Pattern[str], label: str):
+    def check(value):
+        value = _blank_to_none(value)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError(f"{label} must be text")
+        value = value.upper()
+        if not pattern.fullmatch(value):
+            raise ValueError(f"{label} format is not valid")
+        return value
+
+    return BeforeValidator(check)
+
+
+Text = Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=1000)]
+Short = Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=50)]
+
+
+class TurnoverYear(BaseModel):
+    year: str
+    amount_inr: Annotated[Decimal, Field(ge=0, max_digits=16, decimal_places=2)]
+
+    @field_validator("year")
+    @classmethod
+    def _financial_year(cls, v: str) -> str:
+        v = v.strip()
+        m = FY_RE.fullmatch(v)
+        if not m or (int(m.group(1)) + 1) % 100 != int(m.group(2)):
+            raise ValueError("year must be a financial year like 2024-25")
+        return v
+
+
+class CompanyProfileIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    legal_name: Text = None
+    registered_address: Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=2000)] = None
+    pan: Annotated[str | None, _id_format(PAN_RE, "PAN")] = None
+    gstin: Annotated[str | None, _id_format(GSTIN_RE, "GSTIN")] = None
+    cin: Short = None
+    udyam: Short = None
+    year_of_incorporation: int | None = None
+    signatory_name: Text = None
+    signatory_designation: Text = None
+    phone: Short = None
+    email: Annotated[EmailStr | None, BeforeValidator(_blank_to_none)] = None
+    bank_account_name: Text = None
+    bank_account_number: Short = None
+    bank_ifsc: Annotated[str | None, _id_format(IFSC_RE, "IFSC")] = None
+    bank_name_branch: Text = None
+    turnover: Annotated[list[TurnoverYear], Field(max_length=MAX_TURNOVER_YEARS)] = []
+    extras: dict[str, Annotated[str, Field(max_length=2000)]] = {}
+
+    @field_validator("year_of_incorporation")
+    @classmethod
+    def _year(cls, v: int | None) -> int | None:
+        if v is not None and not 1800 <= v <= datetime.now(IST).year:
+            raise ValueError("year of incorporation must be between 1800 and this year")
+        return v
+
+    @field_validator("turnover")
+    @classmethod
+    def _unique_years(cls, v: list[TurnoverYear]) -> list[TurnoverYear]:
+        years = [t.year for t in v]
+        if len(years) != len(set(years)):
+            raise ValueError("each financial year can appear once")
+        return v
+
+    @field_validator("extras")
+    @classmethod
+    def _extras(cls, v: dict[str, str]) -> dict[str, str]:
+        if len(v) > MAX_EXTRAS:
+            raise ValueError(f"at most {MAX_EXTRAS} extra fields")
+        cleaned: dict[str, str] = {}
+        for key, value in v.items():
+            key = key.strip()
+            if not key or len(key) > MAX_EXTRA_KEY:
+                raise ValueError(f"extra field names must be 1 to {MAX_EXTRA_KEY} characters")
+            cleaned[key] = value
+        return cleaned
+
+
+class CompanyProfileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    legal_name: str | None
+    registered_address: str | None
+    pan: str | None
+    gstin: str | None
+    cin: str | None
+    udyam: str | None
+    year_of_incorporation: int | None
+    signatory_name: str | None
+    signatory_designation: str | None
+    phone: str | None
+    email: str | None
+    bank_account_name: str | None
+    bank_account_number: str | None
+    bank_ifsc: str | None
+    bank_name_branch: str | None
+    turnover: list[TurnoverYear]
+    extras: dict[str, str]
+    updated_at: datetime | None
