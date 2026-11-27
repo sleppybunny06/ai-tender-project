@@ -1,9 +1,11 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -135,3 +137,74 @@ class ActivityLog(TimestampMixin, Base):
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[uuid.UUID | None] = mapped_column()
     details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+# --- Documents (plan 3) ------------------------------------------------------------------------
+
+
+class StoredFile(TimestampMixin, Base):
+    """One blob in the file store, identified by its SHA-256. Never deleted (records must be kept)."""
+
+    __tablename__ = "stored_files"
+    __table_args__ = (UniqueConstraint("company_id", "sha256", name="uq_stored_file_sha"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(BigInteger)
+    content_type: Mapped[str] = mapped_column(String(200))
+    storage_key: Mapped[str] = mapped_column(Text)
+    original_name: Mapped[str] = mapped_column(Text)
+
+
+class TenderFile(TimestampMixin, Base):
+    """A file attached to a tender. Removing it sets removed_at; the blob stays."""
+
+    __tablename__ = "tender_files"
+    __table_args__ = (Index("ix_tender_files_tender_id", "tender_id"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    tender_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenders.id"))
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stored_files.id"))
+    filename: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(20), default="tender_document", server_default="tender_document")
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LibraryDocument(TimestampMixin, Base):
+    """A reusable company document (GST certificate, turnover certificate, ...)."""
+
+    __tablename__ = "library_documents"
+    company_id: Mapped[uuid.UUID] = company_fk()
+    doc_type: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(Text)
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stored_files.id"))
+    filename: Mapped[str] = mapped_column(Text)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_until: Mapped[date | None] = mapped_column(Date)
+    year: Mapped[str | None] = mapped_column(String(20))
+    notes: Mapped[str | None] = mapped_column(Text)
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CompanyProfile(TimestampMixin, Base):
+    """The details annexures are filled from. One per company."""
+
+    __tablename__ = "company_profiles"
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), unique=True)
+    legal_name: Mapped[str | None] = mapped_column(Text)
+    registered_address: Mapped[str | None] = mapped_column(Text)
+    pan: Mapped[str | None] = mapped_column(String(10))
+    gstin: Mapped[str | None] = mapped_column(String(15))
+    cin: Mapped[str | None] = mapped_column(String(50))
+    udyam: Mapped[str | None] = mapped_column(String(50))
+    year_of_incorporation: Mapped[int | None] = mapped_column(Integer)
+    signatory_name: Mapped[str | None] = mapped_column(Text)
+    signatory_designation: Mapped[str | None] = mapped_column(Text)
+    phone: Mapped[str | None] = mapped_column(String(50))
+    email: Mapped[str | None] = mapped_column(String(320))
+    bank_account_name: Mapped[str | None] = mapped_column(Text)
+    bank_account_number: Mapped[str | None] = mapped_column(String(50))
+    bank_ifsc: Mapped[str | None] = mapped_column(String(11))
+    bank_name_branch: Mapped[str | None] = mapped_column(Text)
+    turnover: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    extras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
