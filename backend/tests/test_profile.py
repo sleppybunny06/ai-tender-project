@@ -135,3 +135,18 @@ async def test_activity_lists_changed_fields_not_values(client, admin_user, auth
 async def test_requires_login(client):
     assert (await client.get("/company/profile")).status_code == 401
     assert (await client.put("/company/profile", json=FULL)).status_code == 401
+
+
+async def test_turnover_accepts_indian_number_formats(client, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    body = {"turnover": [
+        {"year": "2024-25", "amount_inr": "1,25,00,000"},
+        {"year": "2023-24", "amount_inr": "₹ 5,00,000.50"},
+        {"year": "2022-23", "amount_inr": "Rs. 12,50,000/-"},
+        {"year": "2021-22", "amount_inr": 750000},
+    ]}
+    r = await client.put("/company/profile", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert [t["amount_inr"] for t in r.json()["turnover"]] == ["12500000", "500000.50", "1250000", "750000"]
+    bad = await client.put("/company/profile", headers=h, json={"turnover": [{"year": "2024-25", "amount_inr": "12 lakh"}]})
+    assert bad.status_code == 422

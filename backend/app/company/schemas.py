@@ -50,9 +50,21 @@ Short = _optional_text(50)
 Address = _optional_text(2000)
 
 
+_AMOUNT_NOISE = re.compile(r"^(?:₹|rs\.?|inr)\s*|/-$|[,\s ]", re.IGNORECASE)
+
+
+def _plain_amount(value):
+    """Accept amounts as people in India write them: "1,25,00,000", "₹ 5,00,000.50", "Rs. 12,50,000/-"."""
+    if isinstance(value, str):
+        previous = None
+        while previous != value:  # prefix, suffix and separators can all be present
+            previous, value = value, _AMOUNT_NOISE.sub("", value.strip())
+    return value
+
+
 class TurnoverYear(BaseModel):
     year: str
-    amount_inr: Annotated[Decimal, Field(ge=0, max_digits=16, decimal_places=2)]
+    amount_inr: Annotated[Decimal, BeforeValidator(_plain_amount), Field(ge=0, max_digits=16, decimal_places=2)]
 
     @field_validator("year")
     @classmethod
