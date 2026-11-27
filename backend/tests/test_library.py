@@ -108,6 +108,11 @@ async def test_patch_updates_fields(fclient, admin_user, auth_headers, session):
     assert bad.status_code == 422
     cleared = await fclient.patch(f"/library/{doc['id']}", headers=h, json={"valid_until": None})
     assert cleared.json()["valid_until"] is None
+    # what the edit form sends for empty optional fields
+    blanks = await fclient.patch(f"/library/{doc['id']}", headers=h, json={"year": None, "notes": None, "valid_from": None})
+    assert blanks.status_code == 200, blanks.text
+    assert (blanks.json()["year"], blanks.json()["notes"]) == (None, None)
+    assert (await fclient.patch(f"/library/{doc['id']}", headers=h, json={"year": "y" * 21})).status_code == 422
     assert (await session.execute(select(ActivityLog).where(ActivityLog.action == "library.updated"))).scalars().all()
 
 

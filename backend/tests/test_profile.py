@@ -60,6 +60,22 @@ async def test_put_and_get_roundtrip_uppercases_ids(client, admin_user, auth_hea
     assert got["pan"] is None and got["email"] is None and got["gstin"] is None and got["turnover"] == []
 
 
+async def test_blank_strings_for_every_field_save_as_null(client, admin_user, auth_headers):
+    """The profile form sends "" for every empty field; each must save as null, not error."""
+    h = auth_headers(admin_user)
+    text_fields = [k for k, v in FULL.items() if isinstance(v, str)]
+    body = {**{k: "" for k in text_fields}, "year_of_incorporation": None, "turnover": [], "extras": {}}
+    r = await client.put("/company/profile", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    assert all(r.json()[k] is None for k in text_fields)
+
+    for field, limit in [("cin", 50), ("legal_name", 1000), ("registered_address", 2000)]:
+        too_long = await client.put("/company/profile", headers=h, json={field: "x" * (limit + 1)})
+        assert too_long.status_code == 422, field
+        assert field in error_fields(too_long)
+        assert (await client.put("/company/profile", headers=h, json={field: "x" * limit})).status_code == 200
+
+
 async def test_invalid_pan_gstin_ifsc_422(client, admin_user, auth_headers):
     h = auth_headers(admin_user)
     r = await client.put(

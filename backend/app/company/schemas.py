@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 from app.tenders.schemas import IST
 
@@ -39,8 +39,15 @@ def _id_format(pattern: re.Pattern[str], label: str):
     return BeforeValidator(check)
 
 
-Text = Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=1000)]
-Short = Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=50)]
+def _optional_text(max_length: int):
+    # The length limit sits on the str branch only: on the outer `str | None` pydantic would
+    # apply it to the None that a blank value becomes, and fail with a TypeError (a 500).
+    return Annotated[Annotated[str, StringConstraints(max_length=max_length)] | None, BeforeValidator(_blank_to_none)]
+
+
+Text = _optional_text(1000)
+Short = _optional_text(50)
+Address = _optional_text(2000)
 
 
 class TurnoverYear(BaseModel):
@@ -61,7 +68,7 @@ class CompanyProfileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     legal_name: Text = None
-    registered_address: Annotated[str | None, BeforeValidator(_blank_to_none), Field(default=None, max_length=2000)] = None
+    registered_address: Address = None
     pan: Annotated[str | None, _id_format(PAN_RE, "PAN")] = None
     gstin: Annotated[str | None, _id_format(GSTIN_RE, "GSTIN")] = None
     cin: Short = None
