@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 
 from app.reading.convert import PageText
-from app.reading.sections import SNIPPET_MAX, is_heading, list_items_under, normalise
+from app.reading.sections import LABEL_PREFIX, SNIPPET_MAX, is_heading, list_items_under, match_label, normalise
 
 _I = re.IGNORECASE
 # Ordered: the first match wins. Every type is one of app.library.routes.STARTER_DOC_TYPES.
@@ -33,7 +33,7 @@ _YEARS = [
     re.compile(r"\b(?:last|preceding|past)\s+" + _NUM + r"\s+(?:\(\w+\)\s+)?(?:financial\s+|consecutive\s+)?years?\b", _I),
     re.compile(r"\b(\d{1,2})\s*\((?:" + "|".join(_NUMBER_WORDS) + r")\)\s*(?:financial\s+)?years?\b", _I),
 ]
-_GEM_LABEL = re.compile(r"^\s*(?:[^A-Za-z\n]*/\s*)?Documents?\s+required\s+from\s+seller\s*:?\s*", _I)
+_GEM_LABEL = re.compile(LABEL_PREFIX + r"Documents?\s+required\s+from\s+seller(?:[ \t]*:)?", _I)
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 _LIST_HEADING = re.compile(
     r"documents?\s+(?:to\s+be\s+)?(?:submitted|uploaded)|documents\s+required|list\s+of\s+documents|check\s?list"
@@ -75,17 +75,18 @@ def _requirement(text: str, page: int, snippet: str, from_list: bool) -> Require
 def _gem_list(pages: list[PageText]) -> list[Requirement]:
     for page in pages:
         lines = page.text.split("\n")
-        for index, line in enumerate(lines):
-            if not (match := _GEM_LABEL.match(line)):
+        for index in range(len(lines)):
+            if not (hit := match_label(lines, index, _GEM_LABEL)):
                 continue
-            parts = [line[match.end():].strip()]
-            for following in lines[index + 1:index + 1 + GEM_VALUE_MAX_LINES]:
+            parts = [hit.rest.strip()]
+            for following in lines[hit.last + 1:hit.last + 1 + GEM_VALUE_MAX_LINES]:
                 stripped = following.strip()
                 if not stripped or stripped.startswith("*") or _DEVANAGARI.search(stripped):
                     break  # the note below the list, or GeM's next bilingual label
                 parts.append(stripped)
             value = " ".join(p for p in parts if p)
-            snippet = f"{line.strip()}\n{value}"
+            label = " ".join(line.strip() for line in lines[hit.first:hit.last + 1])
+            snippet = f"{label}\n{value}"
             return [_requirement(t.strip(), page.page, snippet, True) for t in value.split(",") if t.strip()]
     return []
 
