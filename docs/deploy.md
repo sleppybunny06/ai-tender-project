@@ -216,3 +216,25 @@ Open the Worker URL. You should be redirected to `/login`. Sign in with the admi
 "First admin user". The Tenders, Watch list, Crawl status and (for admins) Users pages should
 all load. If the backend is asleep, the first page may show "The server is waking up or
 unreachable" for up to a minute; press Retry.
+
+## Chrome extension ("Send to Tender App")
+
+The extension sends portal downloads to the tender a user is collecting for. Full install and
+use instructions for staff are in [`extension/README.md`](../extension/README.md).
+
+1. **Backend:** add `chrome-extension://bmlbapohahioobdobbmaeaokffhnkfgo` to `CORS_ORIGINS` on
+   Render (keep anything already in the list), then redeploy. The ID is fixed by the `key` in
+   `extension/manifest.json`, so it is the same on every computer.
+2. **Database:** migration `0003` adds the active-tender columns. It runs with the other
+   migrations when the backend starts (see "Deploy the backend").
+3. **Build the zip:** `extension/src/config.js` pre-fills the server address
+   (`DEFAULT_BACKEND_URL`). Check it is the live backend, then in `extension/`:
+
+   ```powershell
+   Compress-Archive -Path manifest.json, src, popup, icons -DestinationPath send-to-tender-app.zip -Force
+   ```
+
+4. **Share** the zip with the team. Each person loads it unpacked once and turns on "Allow
+   access to file URLs" (see the extension README).
+5. **Check it:** open a shortlisted tender, click **Get documents**, download a document from the
+   portal, and confirm the popup lists it as sent.

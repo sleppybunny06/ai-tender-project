@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Send to Tender App",
+  "version": "0.1.0",
+  "description": "Sends documents you download from tender portals (GeM, CPPP, Jharkhand) to the tender you are collecting for in the Tender App.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsN3xcQIbFCq9lFqho0rLPJ8rQsGYMjrEaJtGeHW5RSFkVGCUIijcXwLXPsHxHC7gLh03eigRyH3/P9eQgNWG2w8/aXPX0WHAiZ/4LWkg/Q7p5qq/IRqoSjXwqPXmQJmuSqrvZI1jggNLToRqTwrB++zPbiOFlmnCTy6aDwp+Dnw+SoLZhyTjD50jzKv5o5krip8bihChwbZCsriOBrdOqWPgbeWqtCT7q2LbUk/I6+/ev/QOneYc7FXYnNhSvRc2t7ZoIm6swUNNFiKFiyq//bMZaAm/QRul93GcVdlSamwdqUBYw3M8Qw4mj5ySvSIocjVsDHFP83JBmlug5JJgKwIDAQAB",
+  "permissions": [
+    "downloads",
+    "storage"
+  ],
+  "host_permissions": [
+    "file:///*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Send to Tender App",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
