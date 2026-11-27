@@ -1,76 +1,187 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-// Small Tailwind building blocks shared by every screen.
+// Small Tailwind building blocks shared by every screen. Tokens (canvas, ink, line…) live in globals.css.
 
 const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
 type Variant = "primary" | "secondary" | "danger" | "ghost";
+type Size = "sm" | "md" | "lg";
+
 const variants: Record<Variant, string> = {
-  primary: "bg-blue-700 text-white hover:bg-blue-800 disabled:bg-blue-300",
-  secondary: "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:text-slate-400",
-  danger: "border border-red-300 bg-white text-red-700 hover:bg-red-50 disabled:text-red-300",
-  ghost: "text-slate-700 hover:bg-slate-100 disabled:text-slate-400",
+  primary: "bg-ink text-white hover:bg-black disabled:opacity-40",
+  secondary: "border border-line bg-surface text-ink hover:border-line-strong hover:bg-subtle disabled:opacity-50",
+  danger: "border border-line bg-surface text-bad hover:border-red-200 hover:bg-red-50 disabled:opacity-50",
+  ghost: "text-ink-2 hover:bg-muted hover:text-ink disabled:opacity-50",
+};
+const sizes: Record<Size, string> = {
+  sm: "h-8 px-3 text-[13px]",
+  md: "h-9 px-4 text-[14px]",
+  lg: "h-11 px-5 text-[14.4px]",
 };
 
-export function Button({ variant = "primary", className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={cx("inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed", variants[variant], className)}
-    />
+/** Classes for anything that should look like a button (links included). */
+export function buttonClass(variant: Variant = "primary", size: Size = "md", className?: string) {
+  return cx(
+    "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium tracking-[-0.01em] transition-colors disabled:cursor-not-allowed",
+    variants[variant],
+    sizes[size],
+    className,
   );
 }
 
+export function Button({
+  variant = "primary",
+  size = "md",
+  className,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size }) {
+  return <button type="button" {...props} className={buttonClass(variant, size, className)} />;
+}
+
+const control =
+  "h-9 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-[border-color,box-shadow] placeholder:text-ink-3 hover:border-line-strong focus:border-ink/50 focus:ring-4 focus:ring-black/[0.06] disabled:bg-subtle disabled:text-ink-3 aria-[invalid=true]:border-red-400";
+
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={cx("w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none", className)} />;
+  return <input {...props} className={cx("w-full", control, className)} />;
 }
 
 export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={cx("rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm", className)} />;
+  return <select {...props} className={cx("select-chevron cursor-pointer", control, "pr-9", className)} />;
 }
+
+export const labelClass = "block text-[13px] font-medium tracking-[-0.01em] text-ink";
+export const smallLabelClass = "mb-1.5 block text-[12px] font-medium text-ink-2";
 
 export function Field({ label, htmlFor, children, hint }: { label: string; htmlFor: string; children: ReactNode; hint?: string }) {
   return (
-    <div className="space-y-1">
-      <label htmlFor={htmlFor} className="block text-sm font-medium text-slate-700">
+    <div className="space-y-1.5">
+      <label htmlFor={htmlFor} className={labelClass}>
         {label}
       </label>
       {children}
-      {hint && <p className="text-xs text-slate-500">{hint}</p>}
+      {hint && <p className="text-[12px] text-ink-3">{hint}</p>}
     </div>
   );
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cx("rounded-lg border border-slate-200 bg-white p-4 shadow-sm", className)}>{children}</section>;
+  return <section className={cx("rounded-xl border border-line bg-surface p-6", className)}>{children}</section>;
+}
+
+/** Small uppercase label above a heading or a group: "THE PROCESS". */
+export function Eyebrow({ children, className, as: Tag = "p" }: { children: ReactNode; className?: string; as?: "p" | "h2" | "span" }) {
+  return <Tag className={cx("text-eyebrow font-medium uppercase text-ink-2", className)}>{children}</Tag>;
+}
+
+/** Card heading: a medium-weight title with an optional grey line under it. */
+export function SectionTitle({ id, title, description }: { id?: string; title: ReactNode; description?: ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <h2 id={id} className="text-[15px] font-medium tracking-[-0.02em] text-ink">
+        {title}
+      </h2>
+      {description && <p className="text-[13.4px] leading-[1.7] text-ink-2">{description}</p>}
+    </div>
+  );
 }
 
 type Tone = "slate" | "blue" | "amber" | "green" | "grey" | "red";
-const tones: Record<Tone, string> = {
-  slate: "bg-slate-100 text-slate-800",
-  blue: "bg-blue-100 text-blue-800",
-  amber: "bg-amber-100 text-amber-900",
-  green: "bg-green-100 text-green-800",
-  grey: "bg-gray-100 text-gray-600",
-  red: "bg-red-100 text-red-800",
+const tones: Record<Tone, { badge: string; dot: string }> = {
+  slate: { badge: "border-line bg-surface text-ink", dot: "bg-ink" },
+  blue: { badge: "border-line bg-surface text-ink", dot: "bg-accent" },
+  amber: { badge: "border-line bg-surface text-ink", dot: "bg-warn" },
+  green: { badge: "border-line bg-surface text-ink", dot: "bg-ok" },
+  grey: { badge: "border-line bg-subtle text-ink-2", dot: "bg-ink-3" },
+  red: { badge: "border-red-200 bg-red-50 text-red-700", dot: "bg-bad" },
 };
 
 export function Badge({ tone = "slate", children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={cx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", tones[tone])}>{children}</span>;
+  const t = tones[tone];
+  return (
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] font-medium leading-5", t.badge)}>
+      <span aria-hidden className={cx("h-1.5 w-1.5 shrink-0 rounded-full", t.dot)} />
+      {children}
+    </span>
+  );
+}
+
+function AlertIcon({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className={cx("h-4 w-4 shrink-0", className)}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.75v3.75M8 10.9v.1" />
+    </svg>
+  );
 }
 
 export function ErrorPanel({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex items-center justify-between gap-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-      <span>{message}</span>
+    <div role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50/70 px-4 py-3 text-[13.5px] text-red-800">
+      <span className="flex items-start gap-2.5">
+        <AlertIcon className="mt-0.5" />
+        <span>{message}</span>
+      </span>
       {onRetry && (
-        <Button variant="secondary" onClick={onRetry}>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           Retry
         </Button>
       )}
     </div>
   );
+}
+
+/** A quiet heads-up that isn't an error (corrigendum published, empty watch list…). */
+export function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13.5px] text-amber-900">
+      <AlertIcon className="mt-0.5 text-warn" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+export function CheckIcon() {
+  return (
+    <span aria-hidden className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full border border-line bg-canvas text-ink">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
+        <path d="m3.5 8.5 3 3 6-7" />
+      </svg>
+    </span>
+  );
+}
+
+/** The "What you receive" list: a check in a circle, a title and an optional grey line. */
+export function CheckList({ items, className }: { items: { key: string; title: ReactNode; body?: ReactNode }[]; className?: string }) {
+  return (
+    <ul className={cx("space-y-5", className)}>
+      {items.map((item) => (
+        <li key={item.key} className="flex gap-3.5">
+          <CheckIcon />
+          <div className="min-w-0 space-y-1">
+            <p className="break-words text-[14px] font-medium tracking-[-0.01em] text-ink">{item.title}</p>
+            {item.body && <p className="text-[13px] leading-[1.6] text-ink-2">{item.body}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Tables: one look for every list screen.
+export function TableShell({ children }: { children: ReactNode }) {
+  return <div className="overflow-x-auto rounded-xl border border-line bg-surface">{children}</div>;
+}
+export const tableClass = {
+  table: "min-w-full text-[13.5px]",
+  thead: "border-b border-line bg-subtle/70",
+  th: "whitespace-nowrap px-4 py-3 text-left text-[11px] font-medium uppercase tracking-[0.08em] text-ink-2",
+  tbody: "divide-y divide-line-soft",
+  tr: "transition-colors hover:bg-subtle/60",
+  td: "px-4 py-3.5",
+};
+
+export function EmptyState({ children }: { children: ReactNode }) {
+  return <p className="px-6 py-14 text-center text-[13.5px] text-ink-2">{children}</p>;
 }
 
 export { cx };

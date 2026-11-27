@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { PageBody, PageHeader } from "@/components/page";
+import { buttonClass } from "@/components/ui";
 import { TenderList } from "@/features/tenders/TenderList";
 
 function TendersInner() {
@@ -18,11 +21,22 @@ function TendersInner() {
 
 export default function TendersPage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold text-slate-900">Tenders</h1>
-      <Suspense fallback={<p className="text-sm text-slate-500">Loading…</p>}>
-        <TendersInner />
-      </Suspense>
-    </div>
+    <>
+      <PageHeader
+        eyebrow="Workspace"
+        title="Tenders"
+        description="Crawled from GeM, CPPP and Jharkhand twice a day. Shortlist what fits and drop the rest."
+        actions={
+          <Link href="/tenders/new" className={buttonClass("secondary")}>
+            Add a tender
+          </Link>
+        }
+      />
+      <PageBody>
+        <Suspense fallback={<p className="text-[13.5px] text-ink-2">Loading…</p>}>
+          <TendersInner />
+        </Suspense>
+      </PageBody>
+    </>
   );
 }

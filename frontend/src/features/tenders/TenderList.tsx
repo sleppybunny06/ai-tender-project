@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
-import { Button, ErrorPanel, cx } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorPanel, TableShell, cx, tableClass } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { formatInr, formatIst } from "@/lib/format";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
@@ -50,71 +50,83 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
   const lastRow = data ? first + data.items.length - 1 : 0;
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="space-y-6">
+      <Card className="p-5">
         <TenderFilters query={query} onApply={(c) => update(c)} />
-      </div>
+      </Card>
 
-      <div role="tablist" className="flex flex-wrap gap-1">
-        {TABS.map((s) => (
-          <button
-            key={s || "all"}
-            role="tab"
-            type="button"
-            aria-selected={(query.status ?? "") === s}
-            onClick={() => update({ status: s })}
-            className={cx("rounded-full px-3 py-1 text-sm", (query.status ?? "") === s ? "bg-slate-900 text-white" : "bg-white text-slate-700 hover:bg-slate-100")}
-          >
-            {s ? STATUS_LABELS[s] : "All"}
-          </button>
-        ))}
+      {/* The baseline is an inset shadow, so the active tab's border can sit on it without overflowing. */}
+      <div role="tablist" className="no-scrollbar flex gap-6 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
+        {TABS.map((s) => {
+          const selected = (query.status ?? "") === s;
+          return (
+            <button
+              key={s || "all"}
+              role="tab"
+              type="button"
+              aria-selected={selected}
+              onClick={() => update({ status: s })}
+              className={cx(
+                "shrink-0 whitespace-nowrap border-b-2 pb-3 pt-1 text-[14px] tracking-[-0.01em] transition-colors",
+                selected ? "border-ink text-ink" : "border-transparent text-ink-2 hover:text-ink",
+              )}
+            >
+              {s ? STATUS_LABELS[s] : "All"}
+            </button>
+          );
+        })}
       </div>
 
       {error && <ErrorPanel message={error.detail} onRetry={() => mutate()} />}
       {actionError && <ErrorPanel message={actionError} />}
 
       {!error && (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <TableShell>
+          <table className={tableClass.table}>
+            <thead className={tableClass.thead}>
               <tr>
-                <th className="px-3 py-2">Title</th>
-                <th className="px-3 py-2">Portal</th>
-                <th className="px-3 py-2">Closing</th>
-                <th className="px-3 py-2 text-right">Value</th>
-                <th className="px-3 py-2 text-right">EMD</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Actions</th>
+                <th className={tableClass.th}>Title</th>
+                <th className={tableClass.th}>Portal</th>
+                <th className={tableClass.th}>Closing</th>
+                <th className={cx(tableClass.th, "text-right")}>Value</th>
+                <th className={cx(tableClass.th, "text-right")}>EMD</th>
+                <th className={tableClass.th}>Status</th>
+                <th className={tableClass.th}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className={tableClass.tbody}>
               {data?.items.map((t) => (
-                <tr key={t.id} className="align-top">
-                  <td className="max-w-md px-3 py-2">
-                    <Link href={`/tenders/${t.id}`} className="font-medium text-blue-800 hover:underline">
+                <tr key={t.id} className={cx(tableClass.tr, "align-top")}>
+                  <td className={cx(tableClass.td, "min-w-[18rem] max-w-md")}>
+                    <Link
+                      href={`/tenders/${t.id}`}
+                      className="font-medium leading-snug tracking-[-0.01em] text-ink decoration-ink-3 underline-offset-4 hover:underline"
+                    >
                       {t.title}
                     </Link>
-                    <div className="mt-0.5 text-xs text-slate-500">{[t.reference_no, t.authority].filter(Boolean).join(" · ")}</div>
+                    <div className="mt-1 text-[12.5px] leading-relaxed text-ink-2">{[t.reference_no, t.authority].filter(Boolean).join(" · ")}</div>
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2">{PORTAL_LABELS[t.portal]}</td>
-                  <td className="whitespace-nowrap px-3 py-2">
+                  <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{PORTAL_LABELS[t.portal]}</td>
+                  <td className={cx(tableClass.td, "whitespace-nowrap")}>
                     <ClosingBadge closingAt={t.closing_at} />
-                    <div className="mt-0.5 text-xs text-slate-500">{t.closing_at ? formatIst(t.closing_at) : ""}</div>
+                    <div className="mt-1.5 text-[12px] text-ink-3">{t.closing_at ? formatIst(t.closing_at) : ""}</div>
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatInr(t.value_inr)}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatInr(t.emd_inr)}</td>
-                  <td className="px-3 py-2">
+                  <td className={cx(tableClass.td, "whitespace-nowrap text-right tabular-nums text-ink")}>{formatInr(t.value_inr)}</td>
+                  <td className={cx(tableClass.td, "whitespace-nowrap text-right tabular-nums text-ink-2")}>{formatInr(t.emd_inr)}</td>
+                  <td className={tableClass.td}>
                     <StatusBadge status={t.status} />
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2">
-                    <div className="flex gap-1">
+                  <td className={cx(tableClass.td, "whitespace-nowrap")}>
+                    <div className="flex justify-end gap-1.5">
                       {t.status === "new" && (
-                        <Button variant="secondary" onClick={() => setStatus(t.id, "shortlisted")}>
+                        <Button variant="secondary" size="sm" onClick={() => setStatus(t.id, "shortlisted")}>
                           Shortlist
                         </Button>
                       )}
                       {t.status !== "dropped" && (
-                        <Button variant="ghost" onClick={() => setStatus(t.id, "dropped")}>
+                        <Button variant="ghost" size="sm" onClick={() => setStatus(t.id, "dropped")}>
                           Drop
                         </Button>
                       )}
@@ -124,21 +136,21 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
               ))}
             </tbody>
           </table>
-          {data && data.items.length === 0 && <p className="p-6 text-center text-sm text-slate-500">No tenders match these filters.</p>}
-          {isLoading && !data && <p className="p-6 text-center text-sm text-slate-500">Loading tenders…</p>}
-        </div>
+          {data && data.items.length === 0 && <EmptyState>No tenders match these filters.</EmptyState>}
+          {isLoading && !data && <EmptyState>Loading tenders…</EmptyState>}
+        </TableShell>
       )}
 
       {data && total > 0 && (
-        <div className="flex items-center justify-between text-sm text-slate-600">
-          <span>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-ink-2">
+          <span className="tabular-nums">
             Showing {first}–{lastRow} of {total}
           </span>
           <div className="flex gap-2">
-            <Button variant="secondary" disabled={pageNo <= 1} onClick={() => update({ page: String(pageNo - 1) }, false)}>
+            <Button variant="secondary" size="sm" disabled={pageNo <= 1} onClick={() => update({ page: String(pageNo - 1) }, false)}>
               Previous
             </Button>
-            <Button variant="secondary" disabled={lastRow >= total} onClick={() => update({ page: String(pageNo + 1) }, false)}>
+            <Button variant="secondary" size="sm" disabled={lastRow >= total} onClick={() => update({ page: String(pageNo + 1) }, false)}>
               Next
             </Button>
           </div>

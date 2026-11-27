@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, ErrorPanel, Field, Input, Select } from "@/components/ui";
+import { Badge, Button, Card, ErrorPanel, Field, Input, SectionTitle, Select, TableShell, cx, tableClass } from "@/components/ui";
 import { type ApiError, apiSend, fetcher, useMe } from "@/lib/api";
 import { formatIst } from "@/lib/format";
 import type { User } from "@/lib/types";
@@ -17,8 +17,8 @@ export function UsersAdmin() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (meError) return <ErrorPanel message={meError.detail} />;
-  if (!me) return <p className="text-sm text-slate-500">Loading…</p>;
-  if (!isAdmin) return <Card>Only admins can manage users.</Card>;
+  if (!me) return <p className="text-[13.5px] text-ink-2">Loading…</p>;
+  if (!isAdmin) return <Card className="text-[13.5px] text-ink-2">Only admins can manage users.</Card>;
 
   async function patch(id: string, body: Partial<User> | { password: string }) {
     setActionError(null);
@@ -33,32 +33,34 @@ export function UsersAdmin() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <AddUserForm onAdded={() => mutate()} />
       {error && <ErrorPanel message={error.detail} onRetry={() => mutate()} />}
       {actionError && <ErrorPanel message={actionError} />}
       {users && (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <TableShell>
+          <table className={tableClass.table}>
+            <thead className={tableClass.thead}>
               <tr>
-                <th className="px-3 py-2">Name</th>
-                <th className="px-3 py-2">Email</th>
-                <th className="px-3 py-2">Role</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Added</th>
-                <th className="px-3 py-2">Actions</th>
+                <th className={tableClass.th}>Name</th>
+                <th className={tableClass.th}>Email</th>
+                <th className={tableClass.th}>Role</th>
+                <th className={tableClass.th}>Status</th>
+                <th className={tableClass.th}>Added</th>
+                <th className={tableClass.th}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className={tableClass.tbody}>
               {users.map((u) => (
                 <UserRow key={u.id} user={u} isSelf={u.id === me.id} onPatch={(body) => patch(u.id, body)} />
               ))}
             </tbody>
           </table>
-        </div>
+        </TableShell>
       )}
-      <p className="text-xs text-slate-500">Changing a password, role or active status signs that person out everywhere.</p>
+      <p className="text-[12.5px] text-ink-3">Changing a password, role or active status signs that person out everywhere.</p>
     </div>
   );
 }
@@ -77,16 +79,17 @@ function UserRow({ user, isSelf, onPatch }: { user: User; isSelf: boolean; onPat
   }
 
   return (
-    <tr className="align-top">
-      <td className="px-3 py-2 font-medium text-slate-900">{user.name}</td>
-      <td className="px-3 py-2">{user.email}</td>
-      <td className="px-3 py-2">{user.role === "admin" ? "Admin" : "Member"}</td>
-      <td className="px-3 py-2">{user.is_active ? <Badge tone="green">Active</Badge> : <Badge tone="grey">Deactivated</Badge>}</td>
-      <td className="whitespace-nowrap px-3 py-2 text-slate-600">{formatIst(user.created_at)}</td>
-      <td className="px-3 py-2">
-        <div className="flex flex-wrap gap-1">
+    <tr className={cx(tableClass.tr, "align-top")}>
+      <td className={cx(tableClass.td, "font-medium text-ink")}>{user.name}</td>
+      <td className={cx(tableClass.td, "text-ink-2")}>{user.email}</td>
+      <td className={cx(tableClass.td, "text-ink-2")}>{user.role === "admin" ? "Admin" : "Member"}</td>
+      <td className={tableClass.td}>{user.is_active ? <Badge tone="green">Active</Badge> : <Badge tone="grey">Deactivated</Badge>}</td>
+      <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{formatIst(user.created_at)}</td>
+      <td className={cx(tableClass.td, "py-2.5")}>
+        <div className="flex flex-wrap justify-end gap-1.5">
           <Button
             variant="secondary"
+            size="sm"
             disabled={isSelf}
             title={isSelf ? SELF : undefined}
             onClick={() => onPatch({ role: user.role === "admin" ? "member" : "admin" })}
@@ -95,18 +98,19 @@ function UserRow({ user, isSelf, onPatch }: { user: User; isSelf: boolean; onPat
           </Button>
           <Button
             variant={user.is_active ? "danger" : "secondary"}
+            size="sm"
             disabled={isSelf}
             title={isSelf ? SELF : undefined}
             onClick={() => onPatch({ is_active: !user.is_active })}
           >
             {user.is_active ? "Deactivate" : "Reactivate"}
           </Button>
-          <Button variant="ghost" onClick={() => setResetting((r) => !r)}>
+          <Button variant="ghost" size="sm" onClick={() => setResetting((r) => !r)}>
             Reset password
           </Button>
         </div>
         {resetting && (
-          <form onSubmit={savePassword} className="mt-2 flex gap-2">
+          <form onSubmit={savePassword} className="mt-2.5 flex justify-end gap-2">
             <Input
               type="password"
               aria-label={`New password for ${user.name}`}
@@ -117,7 +121,7 @@ function UserRow({ user, isSelf, onPatch }: { user: User; isSelf: boolean; onPat
               onChange={(e) => setPassword(e.target.value)}
               className="max-w-xs"
             />
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" size="sm">
               Save password
             </Button>
           </form>
@@ -159,9 +163,9 @@ function AddUserForm({ onAdded }: { onAdded: () => void }) {
   const set = (key: keyof typeof empty) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   return (
-    <Card>
-      <h2 className="mb-3 text-sm font-semibold text-slate-900">Add a user</h2>
-      <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+    <Card className="sm:p-7">
+      <SectionTitle title="Add a user" description="They sign in with this email and the temporary password you set here." />
+      <form onSubmit={submit} className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5 lg:items-start">
         <Field label="Name" htmlFor="new-name">
           <Input id="new-name" required value={form.name} onChange={set("name")} />
         </Field>
@@ -187,12 +191,14 @@ function AddUserForm({ onAdded }: { onAdded: () => void }) {
             onChange={set("password")}
           />
         </Field>
-        <Button type="submit" disabled={busy}>
-          Add user
-        </Button>
+        <div className="lg:pt-[26px]">
+          <Button type="submit" disabled={busy} className="w-full">
+            Add user
+          </Button>
+        </div>
       </form>
       {error && (
-        <p id="new-user-error" role="alert" className="mt-2 text-sm text-red-700">
+        <p id="new-user-error" role="alert" className="mt-3 text-[13px] text-red-700">
           {error}
         </p>
       )}
