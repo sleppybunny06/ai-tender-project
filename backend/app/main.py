@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.diag.routes import router as diag_router
 from app.files.routes import router as files_router
 from app.jobs.routes import router as jobs_router
+from app.library.routes import router as library_router
 from app.tenders.routes import router as tenders_router
 from app.watchlist.routes import router as watchlist_router
 
@@ -46,6 +47,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     app.include_router(watchlist_router)
     app.include_router(jobs_router)
     app.include_router(files_router)
+    app.include_router(library_router)
     return app
 
 

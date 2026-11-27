@@ -109,6 +109,45 @@ async def client(session):
         yield c
 
 
+@pytest.fixture
+def store(tmp_path):
+    from app.files.store import LocalFileStore
+
+    return LocalFileStore(tmp_path)
+
+
+@pytest.fixture
+async def fclient(session, store):
+    """Like `client`, with the file store pointed at a LocalFileStore on tmp_path."""
+    from app.db import get_session
+    from app.files.store import get_file_store
+    from app.main import create_app
+
+    app = create_app(start_jobs=False)
+
+    async def _override():
+        yield session
+
+    app.dependency_overrides[get_session] = _override
+    app.dependency_overrides[get_file_store] = lambda: store
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def outsider(session):
+    """An admin of a second company, for cross-company 404 checks."""
+    from app.models import Company, User
+
+    other = Company(name="Other Co")
+    session.add(other)
+    await session.flush()
+    user = User(company_id=other.id, email="admin@other.example", password_hash="x", name="Other", role="admin")
+    session.add(user)
+    await session.flush()
+    return user
+
+
 @pytest.fixture(autouse=True)
 def _reset_login_limiter():
     from app.auth.ratelimit import login_limiter

@@ -1,37 +1,15 @@
 import uuid
 
-import httpx
 import pytest
 from sqlalchemy import func, select
 
 from app.config import get_settings
-from app.files.store import LocalFileStore, blob_key, get_file_store
-from app.models import ActivityLog, Company, StoredFile, Tender, TenderFile, User
+from app.files.store import blob_key
+from app.models import ActivityLog, StoredFile, Tender, TenderFile
 
 
 def pdf(n: int = 0) -> bytes:
     return f"%PDF-1.7 {n}\n".encode() + b"x" * 100
-
-
-@pytest.fixture
-def store(tmp_path):
-    return LocalFileStore(tmp_path)
-
-
-@pytest.fixture
-async def fclient(session, store):
-    from app.db import get_session
-    from app.main import create_app
-
-    app = create_app(start_jobs=False)
-
-    async def _override():
-        yield session
-
-    app.dependency_overrides[get_session] = _override
-    app.dependency_overrides[get_file_store] = lambda: store
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 async def make_tender(session, company, *, expected=None, status="new", documents_changed=False) -> Tender:
@@ -42,16 +20,6 @@ async def make_tender(session, company, *, expected=None, status="new", document
     session.add(t)
     await session.flush()
     return t
-
-
-async def other_company_user(session) -> User:
-    other = Company(name="Other Co")
-    session.add(other)
-    await session.flush()
-    user = User(company_id=other.id, email=f"{uuid.uuid4().hex[:8]}@other.example", password_hash="x", name="Other", role="admin")
-    session.add(user)
-    await session.flush()
-    return user
 
 
 async def upload(c, headers, tender_id, *files: tuple[str, bytes], kind: str | None = None):
@@ -176,10 +144,9 @@ async def test_remove_hides_file_keeps_blob(fclient, session, company, admin_use
     assert (await session.execute(select(ActivityLog).where(ActivityLog.action == "tender.file_removed"))).scalars().one()
 
 
-async def test_url_for_other_company_file_404(fclient, session, company, admin_user, auth_headers):
+async def test_url_for_other_company_file_404(fclient, session, company, admin_user, auth_headers, outsider):
     t = await make_tender(session, company)
     f = (await upload(fclient, auth_headers(admin_user), t.id, ("NIT.pdf", pdf()))).json()["attached"][0]
-    outsider = await other_company_user(session)
     r = await fclient.get(f"/files/{f['stored_file_id']}/url", headers=auth_headers(outsider))
     assert r.status_code == 404
 
@@ -199,10 +166,9 @@ async def test_upload_requires_login(fclient, session, company):
     assert r.status_code == 401
 
 
-async def test_upload_to_other_company_tender_404(fclient, session, company, admin_user, auth_headers):
+async def test_upload_to_other_company_tender_404(fclient, session, company, admin_user, auth_headers, outsider):
     t = await make_tender(session, company)
     f = (await upload(fclient, auth_headers(admin_user), t.id, ("NIT.pdf", pdf()))).json()["attached"][0]
-    outsider = await other_company_user(session)
     h = auth_headers(outsider)
     assert (await upload(fclient, h, t.id, ("x.pdf", pdf(9)))).status_code == 404
     assert (await fclient.get(f"/tenders/{t.id}/files", headers=h)).status_code == 404
