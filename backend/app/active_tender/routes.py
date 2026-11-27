@@ -6,20 +6,27 @@ finished portal download to it.
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.active_tender.schemas import ActiveTenderIn, ActiveTenderOut
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep
 from app.config import get_settings
+from app.files.attach import attach_uploads
+from app.files.schemas import UploadOut
+from app.files.store import FileStore, get_file_store
 from app.models import Tender, User
 from app.tenders import service as tenders
 
 router = APIRouter(tags=["active tender"])
+StoreDep = Annotated[FileStore, Depends(get_file_store)]
 COLLECTABLE_STATUSES = ("shortlisted", "documents_received", "analysed")
 SHORTLIST_FIRST = "Shortlist this tender before collecting its documents"
+NO_ACTIVE = "No tender is collecting documents. Click Get documents in the app first."
+CHANGED = "The tender collecting documents has changed. Nothing was saved."
 
 
 def new_expiry() -> datetime:
@@ -83,3 +90,25 @@ async def clear_active_tender(user: CurrentUser, session: SessionDep) -> Respons
         )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/active-tender/files", response_model=UploadOut)
+async def upload_to_active_tender(
+    user: CurrentUser,
+    session: SessionDep,
+    store: StoreDep,
+    file: Annotated[UploadFile, File()],
+    tender_id: Annotated[uuid.UUID, Form()],
+) -> UploadOut:
+    """One finished portal download from the extension. `tender_id` is the tender the extension
+    saw as active; if that changed meanwhile, nothing is stored rather than filed under the wrong tender."""
+    tender = await current_active_tender(session, user)
+    if tender is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_ACTIVE)
+    if tender.id != tender_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, CHANGED)
+    result = await attach_uploads(session, store, user, tender, [file], "tender_document", via="extension")
+    if result.attached:
+        user.active_tender_expires_at = new_expiry()  # a long captcha session should not time out halfway
+        await session.commit()
+    return result

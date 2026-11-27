@@ -41,3 +41,12 @@ async def test_simple_request_from_other_origin_gets_no_cors_header(cors_client)
     resp = await cors_client.get("/health", headers={"Origin": "https://evil.example.com"})
     assert resp.status_code == 200
     assert "access-control-allow-origin" not in resp.headers
+
+
+async def test_extension_preflight_for_upload(cors_client):
+    resp = await cors_client.options(
+        "/active-tender/files",
+        headers={"Origin": EXTENSION, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["access-control-allow-origin"] == EXTENSION

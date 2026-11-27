@@ -1,10 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models import ActivityLog, User
-from tests.test_tender_files import make_tender
+from app.models import ActivityLog, StoredFile, TenderFile, User
+from tests.test_tender_files import make_tender, pdf
 
 SHORTLIST_FIRST = "Shortlist this tender before collecting its documents"
 
@@ -90,3 +90,99 @@ async def test_put_logs_activity(client, session, company, admin_user, auth_head
     await activate(client, auth_headers(admin_user), t.id)
     logs = (await session.execute(select(ActivityLog).where(ActivityLog.action == "tender.collect_started"))).scalars().all()
     assert [log.entity_id for log in logs] == [t.id]
+
+
+# --- uploads from the extension -------------------------------------------------------------
+
+NO_ACTIVE = "No tender is collecting documents. Click Get documents in the app first."
+CHANGED = "The tender collecting documents has changed. Nothing was saved."
+
+
+async def send(c, headers, tender_id, name: str, content: bytes):
+    return await c.post(
+        "/active-tender/files",
+        headers=headers,
+        files=[("file", (name, content, "application/octet-stream"))],
+        data={"tender_id": str(tender_id)},
+    )
+
+
+async def count(session, model) -> int:
+    return await session.scalar(select(func.count()).select_from(model))
+
+
+async def test_upload_to_active_attaches_and_extends(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    t = await make_tender(session, company, status="shortlisted")
+    await activate(fclient, h, t.id)
+    await set_expiry(session, admin_user, datetime.now(UTC) + timedelta(minutes=5))
+
+    r = await send(fclient, h, t.id, "NIT.pdf", pdf())
+    assert r.status_code == 200, r.text
+    assert [f["filename"] for f in r.json()["attached"]] == ["NIT.pdf"]
+    listed = (await fclient.get(f"/tenders/{t.id}/files", headers=h)).json()
+    assert [f["filename"] for f in listed["files"]] == ["NIT.pdf"]
+    active = (await fclient.get("/active-tender", headers=h)).json()
+    assert 29 <= minutes_from_now(active["expires_at"]) <= 31
+    log = (await session.execute(select(ActivityLog).where(ActivityLog.action == "tender.files_uploaded"))).scalars().one()
+    assert log.details["via"] == "extension"
+
+
+async def test_upload_without_active_409_nothing_stored(fclient, session, company, admin_user, auth_headers):
+    t = await make_tender(session, company, status="shortlisted")
+    before = await count(session, StoredFile)
+    r = await send(fclient, auth_headers(admin_user), t.id, "NIT.pdf", pdf())
+    assert r.status_code == 409
+    assert r.json()["detail"] == NO_ACTIVE
+    assert await count(session, StoredFile) == before
+
+
+async def test_upload_after_expiry_409(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    t = await make_tender(session, company, status="shortlisted")
+    await activate(fclient, h, t.id)
+    await set_expiry(session, admin_user, datetime.now(UTC) - timedelta(minutes=1))
+    before = await count(session, StoredFile)
+    r = await send(fclient, h, t.id, "NIT.pdf", pdf())
+    assert r.status_code == 409
+    assert r.json()["detail"] == NO_ACTIVE
+    assert await count(session, StoredFile) == before
+
+
+async def test_upload_for_switched_tender_409(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    a = await make_tender(session, company, status="shortlisted")
+    b = await make_tender(session, company, status="shortlisted")
+    await activate(fclient, h, a.id)
+    await activate(fclient, h, b.id)
+    r = await send(fclient, h, a.id, "NIT.pdf", pdf())
+    assert r.status_code == 409
+    assert r.json()["detail"] == CHANGED
+    assert (await fclient.get(f"/tenders/{a.id}/files", headers=h)).json()["files"] == []
+
+
+async def test_upload_rejected_type_does_not_extend(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    t = await make_tender(session, company, status="shortlisted")
+    await activate(fclient, h, t.id)
+    await set_expiry(session, admin_user, datetime.now(UTC) + timedelta(minutes=5))
+    r = await send(fclient, h, t.id, "setup.exe", b"MZ")
+    assert r.status_code == 200, r.text
+    assert r.json()["rejected"][0]["status"] == 415
+    active = (await fclient.get("/active-tender", headers=h)).json()
+    assert 4 <= minutes_from_now(active["expires_at"]) <= 6
+
+
+async def test_same_bytes_twice_one_attachment(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    t = await make_tender(session, company, status="shortlisted", expected=["tendernotice_1.PDF"])
+    await activate(fclient, h, t.id)
+    first = await send(fclient, h, t.id, "Tendernotice_1.pdf", pdf(7))
+    second = await send(fclient, h, t.id, "Tendernotice_1.pdf", pdf(7))
+    assert first.json()["attached"][0]["id"] == second.json()["attached"][0]["id"]
+    listed = (await fclient.get(f"/tenders/{t.id}/files", headers=h)).json()
+    assert len(listed["files"]) == 1
+    assert listed["expected"][0]["received"] is True
+    rows = await session.scalar(select(func.count(TenderFile.id)).where(TenderFile.tender_id == t.id))
+    assert rows == 1
+
