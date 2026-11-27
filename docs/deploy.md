@@ -233,8 +233,9 @@ model, no API key and nothing to run on anyone's PC.
 - **Speed on Render free.** Measured in the production image limited like Render free (512 MB,
   a tenth of a CPU): a dense full page of scanned text takes about 40 seconds, and Tesseract peaks
   around 115 MB. A 40-page scan therefore takes about 25 minutes; text PDFs, Excel and Word take
-  seconds. The job runner does one job at a time, so a crawl queued meanwhile waits its turn. OCR runs one page at a time at the lowest priority (`nice -n 19`, one thread), so the
-  app keeps answering while a scan is read; the tender page shows "Reading scanned pages: X of Y".
+  seconds. The job runner does one job at a time, so a crawl queued meanwhile waits its turn.
+  OCR runs one page at a time at the lowest priority (`nice -n 19`, one thread), so the app keeps
+  answering while a scan is read; the tender page shows "Reading scanned pages: X of Y".
   At most 60 scanned pages per file are read (`OCR_MAX_PAGES_PER_FILE`).
 - **Resuming.** Page text is saved after every page, so a restart or a Render sleep resumes where
   it stopped instead of starting again. The job pings `/health` every 5 minutes while it runs, which
