@@ -1,0 +1,95 @@
+"""Rules for the fixed values every tender states: amounts, dates and periods.
+
+A label must start its line (after an optional serial number and an optional Hindi label ending in
+"/", as GeM writes them). The value is the rest of that line, or the next line when the label line
+holds nothing else (GeM puts values on their own line).
+"""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from app.reading.convert import PageText
+from app.reading.numbers import parse_datetime_ist, parse_days, parse_inr
+
+SNIPPET_MAX = 300
+_PREFIX = r"^\s*(?:\(?[0-9ivxa-h]{1,4}[.)]\s+)?(?:[^A-Za-z\n]*/\s*)?"
+
+_LABELS: dict[str, list[str]] = {
+    "emd_inr": [
+        r"EMD\s+Amount", r"Earnest\s+Money\s+Deposit", r"Amount\s+of\s+EMD", r"Bid\s+Security",
+        r"EMD\s*\(\s*in\s*(?:Rs\.?|₹)\s*\)?",
+    ],
+    "value_inr": [
+        r"Estimated\s+Bid\s+Value", r"Tender\s+Value", r"Estimated\s+Cost", r"Estimated\s+Value", r"Value\s+of\s+Work",
+    ],
+    "tender_fee_inr": [
+        r"Tender\s+Fee", r"Cost\s+of\s+Tender\s+Document", r"Tender\s+Document\s+Fee", r"Document\s+Fee",
+    ],
+    "closing_at": [
+        r"Bid\s+End\s+Date\s*/\s*Time", r"Bid\s+Submission\s+End\s+Date", r"Bid\s+Due\s+Date",
+        r"Last\s+Date\s+(?:and\s+Time\s+)?(?:of|for)\s+(?:Online\s+)?(?:Bid\s+)?Submission",
+    ],
+    "opening_at": [
+        r"Bid\s+Opening\s+Date\s*/\s*Time", r"Bid\s+Opening\s+Date", r"Technical\s+Bid\s+Opening\s+Date",
+        r"Date\s+of\s+Opening",
+    ],
+    "bid_validity_days": [
+        r"Bid\s+Offer\s+Validity(?:\s*\(\s*From\s+End\s+Date\s*\))?", r"Bid\s+Validity\s*\(\s*Days\s*\)", r"Bid\s+Validity",
+    ],
+    "work_period_days": [
+        r"Period\s+of\s+Work\s*\(\s*Days\s*\)", r"Period\s+of\s+Work", r"Completion\s+Period",
+    ],
+}
+LABEL_PATTERNS: dict[str, re.Pattern] = {
+    key: re.compile(_PREFIX + r"(?:" + "|".join(labels) + r")", re.IGNORECASE) for key, labels in _LABELS.items()
+}
+_PARSERS: dict[str, Callable[[str], Decimal | datetime | int | None]] = {
+    "emd_inr": parse_inr, "value_inr": parse_inr, "tender_fee_inr": parse_inr,
+    "closing_at": parse_datetime_ist, "opening_at": parse_datetime_ist,
+    "bid_validity_days": parse_days, "work_period_days": parse_days,
+}
+# What may follow a label on its line when the value itself is on the next line.
+_EMPTY_REST = re.compile(r"^[\s:\-–()₹/.,]*(?:(?:in|rs|inr|days?|time)\b[\s:\-–()₹/.,]*)*$", re.IGNORECASE)
+NEXT_LINE_MAX = 60
+
+
+@dataclass
+class FieldHit:
+    key: str
+    value: Decimal | datetime | int
+    page: int
+    snippet: str
+
+
+def snippet_of(*lines: str) -> str:
+    return "\n".join(line.strip() for line in lines)[:SNIPPET_MAX]
+
+
+def _is_label(line: str) -> bool:
+    return any(p.match(line) for p in LABEL_PATTERNS.values())
+
+
+def extract_fields(pages: list[PageText]) -> list[FieldHit]:
+    """At most one hit per field key: the first page and line where its label has a value."""
+    found: dict[str, FieldHit] = {}
+    for page in pages:
+        lines = page.text.split("\n")
+        for index, line in enumerate(lines):
+            for key, pattern in LABEL_PATTERNS.items():
+                if key in found or not (match := pattern.match(line)):
+                    continue
+                parse = _PARSERS[key]
+                rest = line[match.end():]
+                value = parse(rest)
+                snippet = snippet_of(line)
+                if value is None and _EMPTY_REST.match(rest):
+                    following = next((l for l in lines[index + 1:] if l.strip()), None)
+                    if following and len(following.strip()) <= NEXT_LINE_MAX and not _is_label(following):
+                        value = parse(following)
+                        snippet = snippet_of(line, following)
+                if value is not None:
+                    found[key] = FieldHit(key, value, page.page, snippet)
+    return list(found.values())

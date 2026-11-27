@@ -1,0 +1,24 @@
+बिड दस्तावेज़/Bid Document
+बिड विवरण/Bid Details
+बिड समाप्ति की तारीख/समय/Bid End Date/Time
+05-12-2026 15:00:00
+बिड खोलने की तारीख/समय/Bid Opening Date/Time
+05-12-2026 15:30:00
+बिड पेशकश वैधता (बंद होने की तारीख से)/Bid Offer Validity (From End Date)
+120 (Days)
+मंत्रालय/राज्य का नाम/Ministry/State Name
+Ministry of Railways
+न्यूनतम औसत वार्षिक टर्नओवर/Minimum Average Annual Turnover of the bidder (For 3 Years)
+50 Lakh (s)
+अनुभव के वर्ष/Years of Past Experience Required for same/similar service
+3 Year (s)
+एमएसई को छूट/MSE Exemption for Years of Experience and Turnover
+Yes
+विक्रेता से मांगे गए दस्तावेज़/Document required from seller
+Experience Criteria,Past Performance,Bidder Turnover,Certificate (Requested in ATC),OEM Authorization Certificate,Additional Doc 1 (Requested in ATC)
+*In case any bidder is seeking exemption from Experience / Turnover Criteria, the supporting documents to prove his eligibility for exemption must be uploaded for evaluation by the buyerईएमडी विवरण/EMD Detail
+ईएमडी राशि/EMD Amount
+1,20,000
+ePBG विवरण/ePBG Detail
+अनुमानित बिड मूल्य/Estimated Bid Value
+60,00,000
