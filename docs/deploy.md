@@ -207,7 +207,7 @@ Local development needs nothing: with `FILE_STORE=local` files go to `LOCAL_FILE
 (default `./data/files`, git-ignored).
 
 **In use (2026-11-27):** bucket `tender-files` on project `qinoukqbssjtvkyxmzxb`; Render
-service `tender-api` builds from branch `feat/plan-3-documents`.
+service `tender-api` builds from `main` (auto-deploy on push).
 
 ## Deploy the frontend (Cloudflare)
 
