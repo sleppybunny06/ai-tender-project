@@ -1,0 +1,176 @@
+"""Turning a file's bytes into page text.
+
+A page whose text can't be used (a scan, or Hindi typed in an old non-Unicode font that comes out
+as junk) is marked "pending": OCR reads it later (app.reading.ocr), one page at a time.
+"""
+
+import io
+import re
+from dataclasses import dataclass
+from pathlib import PurePath
+from typing import Literal
+
+import pymupdf
+
+PageMethod = Literal["text", "ocr", "pending", "skipped"]
+
+PDF_UNREADABLE = "This PDF is password-protected or damaged."
+OLD_WORD = "Old Word (.doc) files can't be read; save it as PDF or .docx and upload it again."
+UNKNOWN_TYPE = "This file type can't be read."
+DAMAGED = "This file is damaged and can't be read."
+IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png"})
+
+MIN_TEXT_CHARS = 40  # fewer non-space characters than this on a PDF page means it is a scan
+# Common English words: real English text has many of them; legacy-font Hindi (Kruti Dev) read as
+# Latin letters has almost none.
+COMMON_WORDS = frozenset(
+    "the of and to in for be by is on with shall or as any this that are will from at all not which "
+    "bid bidder tender work date amount a an it no if per may should must have has been its their "
+    "such than other under each time days after before upon within".split()
+)
+_LATIN_TOKEN = re.compile(r"[A-Za-z]{2,}")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+@dataclass
+class PageText:
+    page: int  # 1-based
+    text: str
+    method: PageMethod
+
+
+@dataclass
+class Converted:
+    pages: list[PageText]
+    unsupported: str | None
+
+
+def looks_garbled(text: str) -> bool:
+    """True for text that is Latin letters but not language: legacy-font Hindi extracted as junk."""
+    tokens = _LATIN_TOKEN.findall(text)
+    if len(tokens) < 30:
+        return False
+    common = sum(1 for t in tokens if t.lower() in COMMON_WORDS)
+    if common / len(tokens) >= 0.04:
+        return False
+    devanagari = sum(1 for ch in text if "ऀ" <= ch <= "ॿ")
+    letters = sum(1 for ch in text if ch.isalpha() or "ऀ" <= ch <= "ॿ")
+    return not (letters and devanagari / letters >= 0.10)
+
+
+def _clean(text: str) -> str:
+    """Drop control characters (Postgres can't store NUL) and trailing spaces."""
+    text = _CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return "\n".join(line.rstrip() for line in text.split("\n")).strip()
+
+
+def _cell(value) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _row_line(values) -> str | None:
+    cells = [_cell(v) for v in values if v is not None and str(v).strip()]
+    return " | ".join(cells) if cells else None
+
+
+def _pdf(data: bytes) -> Converted:
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception:
+        return Converted([], PDF_UNREADABLE)
+    with doc:
+        if doc.needs_pass or doc.page_count == 0:
+            return Converted([], PDF_UNREADABLE)
+        pages = []
+        for index in range(doc.page_count):
+            try:
+                text = _clean(doc.load_page(index).get_text("text"))
+            except Exception:
+                text = ""
+            if len(re.sub(r"\s", "", text)) < MIN_TEXT_CHARS or looks_garbled(text):
+                pages.append(PageText(index + 1, "", "pending"))
+            else:
+                pages.append(PageText(index + 1, text, "text"))
+        return Converted(pages, None)
+
+
+def _xlsx(data: bytes) -> Converted:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        pages = []
+        for number, ws in enumerate(wb.worksheets, start=1):
+            lines = [f"Sheet: {ws.title}"]
+            lines += [line for row in ws.iter_rows(values_only=True) if (line := _row_line(row))]
+            pages.append(PageText(number, _clean("\n".join(lines)), "text"))
+        return Converted(pages, None)
+    finally:
+        wb.close()
+
+
+def _xls(data: bytes) -> Converted:
+    import xlrd
+
+    book = xlrd.open_workbook(file_contents=data, on_demand=True)
+    try:
+        pages = []
+        for number, sheet in enumerate(book.sheets(), start=1):
+            lines = [f"Sheet: {sheet.name}"]
+            lines += [line for r in range(sheet.nrows) if (line := _row_line(sheet.row_values(r)))]
+            pages.append(PageText(number, _clean("\n".join(lines)), "text"))
+        return Converted(pages, None)
+    finally:
+        book.release_resources()
+
+
+def _docx(data: bytes) -> Converted:
+    import docx
+
+    document = docx.Document(io.BytesIO(data))
+    lines = [p.text for p in document.paragraphs if p.text.strip()]
+    for table in document.tables:
+        for row in table.rows:
+            cells: list[str] = []
+            for cell in row.cells:
+                text = cell.text.strip()
+                if text and (not cells or cells[-1] != text):  # merged cells repeat their text
+                    cells.append(text)
+            if cells:
+                lines.append(" | ".join(cells))
+    return Converted([PageText(1, _clean("\n".join(lines)), "text")], None)
+
+
+def _plain(data: bytes) -> Converted:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    return Converted([PageText(1, _clean(text), "text")], None)
+
+
+def convert(data: bytes, filename: str) -> Converted:
+    """Page texts of one file, dispatched on its extension."""
+    ext = PurePath(filename).suffix.lower()
+    if ext == ".pdf":
+        return _pdf(data)
+    if ext in IMAGE_EXTENSIONS:
+        return Converted([PageText(1, "", "pending")], None)
+    if ext == ".doc":
+        return Converted([], OLD_WORD)
+    readers = {".xlsx": _xlsx, ".xls": _xls, ".docx": _docx, ".csv": _plain, ".txt": _plain}
+    reader = readers.get(ext)
+    if reader is None:
+        return Converted([], UNKNOWN_TYPE)
+    try:
+        return reader(data)
+    except Exception:
+        return Converted([], DAMAGED)
+
+
+def render_png(data: bytes, page: int, dpi: int) -> bytes:
+    """One PDF page (1-based) as a PNG, for OCR. Only this one image is held in memory."""
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        return doc.load_page(page - 1).get_pixmap(dpi=dpi).tobytes("png")
