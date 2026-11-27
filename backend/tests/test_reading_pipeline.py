@@ -4,15 +4,14 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from app.files.service import ingest_upload
 from app.files.store import FileStoreError, LocalFileStore
 from app.jobs.runner import HANDLERS
-from app.models import ActivityLog, DocumentText, ExtractedItem, Job, Tender, TenderAnalysis, TenderFile
+from app.models import ActivityLog, DocumentText, ExtractedItem, Job, TenderAnalysis
 from app.reading import pipeline
 from app.reading.ocr import OcrFailed, OcrUnavailable
 from app.reading.pipeline import JOB_KIND_READ, request_reading, run_reading
 from app.reading.texts import load_pages, text_key
-from tests.reading_fixtures import FIXTURES, make_pdf
+from tests.reading_fixtures import FIXTURES, attach, make_pdf, make_tender
 
 KRUTI_DEV = (
     "fufonk lwpuk ,oa vU; 'krsZ fufonk nkrk }kjk izLrqr dh tkus okyh fufonk dk ewY; vkSj vfxze /kujkf'k dk Hkqxrku fd;k tk;sxk"
@@ -40,24 +39,6 @@ def fake_ocr(monkeypatch):
     fake = FakeOcr()
     monkeypatch.setattr(pipeline, "ocr_png", fake)
     return fake
-
-
-async def make_tender(session, company, ref="read-1", **fields) -> Tender:
-    tender = Tender(
-        company_id=company.id, portal="manual", portal_ref=ref, title="Road work", expected_documents=[], raw={},
-        status=fields.pop("status", "documents_received"), **fields,
-    )
-    session.add(tender)
-    await session.flush()
-    return tender
-
-
-async def attach(session, store, company, tender, name: str, data: bytes) -> TenderFile:
-    result = await ingest_upload(session, store, company.id, name, data, None)
-    tf = TenderFile(company_id=company.id, tender_id=tender.id, stored_file_id=result.files[0].stored.id, filename=name, kind="tender_document")
-    session.add(tf)
-    await session.flush()
-    return tf
 
 
 async def read(session, store, tender, user_id=None, trigger="manual") -> TenderAnalysis:

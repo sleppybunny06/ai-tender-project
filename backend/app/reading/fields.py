@@ -54,6 +54,17 @@ _PARSERS: dict[str, Callable[[str], Decimal | datetime | int | None]] = {
 # What may follow a label on its line when the value itself is on the next line.
 _EMPTY_REST = re.compile(r"^[\s:\-–()₹/.,]*(?:(?:in|rs|inr|days?|time)\b[\s:\-–()₹/.,]*)*$", re.IGNORECASE)
 NEXT_LINE_MAX = 60
+MAX_INR = Decimal("999999999999.99")  # Tender money columns are Numeric(14, 2)
+MAX_DAYS = 3650
+
+
+def _storable(key: str, value: Decimal | datetime | int) -> bool:
+    """A tender ID or a phone number read as an amount would overflow its column and fail the job."""
+    if key in ("emd_inr", "value_inr", "tender_fee_inr"):
+        return 0 <= value <= MAX_INR
+    if key in ("bid_validity_days", "work_period_days"):
+        return 0 <= value <= MAX_DAYS
+    return True
 
 
 @dataclass
@@ -90,6 +101,6 @@ def extract_fields(pages: list[PageText]) -> list[FieldHit]:
                     if following and len(following.strip()) <= NEXT_LINE_MAX and not _is_label(following):
                         value = parse(following)
                         snippet = snippet_of(line, following)
-                if value is not None:
+                if value is not None and _storable(key, value):
                     found[key] = FieldHit(key, value, page.page, snippet)
     return list(found.values())

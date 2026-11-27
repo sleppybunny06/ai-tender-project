@@ -8,10 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
 from app.config import get_settings
+from app.files.expected import all_expected_received
 from app.files.schemas import RejectedFile, TenderFileKind, TenderFileOut, UploadOut
 from app.files.service import UploadRejected, clean_filename, ingest_upload
 from app.files.store import FileStore, FileStoreError
 from app.models import StoredFile, Tender, TenderFile, User
+from app.reading.pipeline import request_reading
 from app.tenders import service as tenders
 
 STATUSES_BEFORE_DOCUMENTS = ("new", "shortlisted")
@@ -115,6 +117,10 @@ async def attach_uploads(
                 )
         await session.commit()
         await session.refresh(tender)  # updated_at is server-set; reload it rather than leave it expired
+        if kind == "tender_document" and await all_expected_received(session, tender):
+            # Every expected document is here (or the portal listed none): read them.
+            await request_reading(session, tender, user.id, "auto")
+            await session.commit()
 
     by_id = {f.id: f for f in await file_rows(session, user.company_id, TenderFile.id.in_(attached_ids))} if attached_ids else {}
     return UploadOut(attached=[by_id[i] for i in attached_ids], rejected=rejected, skipped=skipped)

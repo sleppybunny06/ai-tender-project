@@ -97,3 +97,9 @@ def test_next_line_is_used_only_when_the_label_line_is_empty():
     assert "tender_fee_inr" not in hits
     assert hits["emd_inr"].value == Decimal("195100")
     assert "bid_validity_days" not in hits
+
+
+def test_values_that_cannot_be_stored_are_ignored():
+    page = PageText(1, "Tender Value : 2026123456789012\nBid Validity : 99999999999 days\nEMD Amount : 5,000", "text")
+    hits = by_key(extract_fields([page]))
+    assert set(hits) == {"emd_inr"}

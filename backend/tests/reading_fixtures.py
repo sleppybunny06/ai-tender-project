@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pymupdf
 
+from app.files.service import ingest_upload
+from app.models import Tender, TenderFile
 from app.reading.convert import PageText
 
 FIXTURES = Path(__file__).parent / "fixtures" / "reading"
@@ -29,3 +31,22 @@ def make_pdf(*pages: str) -> bytes:
     data = doc.tobytes()
     doc.close()
     return data
+
+
+async def make_tender(session, company, ref="read-1", **fields) -> Tender:
+    tender = Tender(
+        company_id=company.id, portal="manual", portal_ref=ref, title="Road work", raw={},
+        expected_documents=fields.pop("expected_documents", []),
+        status=fields.pop("status", "documents_received"), **fields,
+    )
+    session.add(tender)
+    await session.flush()
+    return tender
+
+
+async def attach(session, store, company, tender, name: str, data: bytes) -> TenderFile:
+    result = await ingest_upload(session, store, company.id, name, data, None)
+    tf = TenderFile(company_id=company.id, tender_id=tender.id, stored_file_id=result.files[0].stored.id, filename=name, kind="tender_document")
+    session.add(tf)
+    await session.flush()
+    return tf
