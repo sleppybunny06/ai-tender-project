@@ -4,6 +4,7 @@ import { type DragEvent, useId, useRef, useState } from "react";
 import useSWR from "swr";
 import { Badge, Button, Card, cx, ErrorPanel, Select } from "@/components/ui";
 import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
+import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatIst } from "@/lib/format";
 import type { Portal, SignedUrl, TenderFile, TenderFileKind, TenderFiles, UploadResult } from "@/lib/types";
 
@@ -59,7 +60,7 @@ export function TenderFilesPanel({ tenderId, portal, onChanged }: { tenderId: st
     setActionError(null);
     try {
       const { url } = await apiGet<SignedUrl>(`files/${encodeURIComponent(f.stored_file_id)}/url`);
-      window.open(url, "_blank", "noopener");
+      startDownload(url);
     } catch (e) {
       setActionError((e as ApiError).detail);
     }

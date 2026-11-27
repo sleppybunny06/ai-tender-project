@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { UNREACHABLE_TEXT } from "@/lib/api";
+import { startDownload } from "@/lib/download";
 import type { Portal, TenderFiles, UploadResult } from "@/lib/types";
 import { tenderFile, tenderFiles } from "@/test/fixtures";
 import { server } from "@/test/msw";
@@ -11,6 +12,7 @@ import { recordUploads } from "@/test/upload";
 import { TenderFilesPanel } from "./TenderFilesPanel";
 
 vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
+vi.mock("@/lib/download", () => ({ startDownload: vi.fn() }));
 
 const LIST = backend("tenders/t1/files");
 
@@ -150,7 +152,9 @@ describe("TenderFilesPanel", () => {
     renderPanel();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Download Tendernotice_1.pdf" }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://storage.example/signed?t=1", "_blank", "noopener"));
+    // a same-tab download, not a popup: popups are blocked when the link took a while (backend waking up)
+    await waitFor(() => expect(startDownload).toHaveBeenCalledWith("https://storage.example/signed?t=1"));
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("remove_asks_then_deletes", async () => {

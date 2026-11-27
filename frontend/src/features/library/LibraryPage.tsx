@@ -4,6 +4,7 @@ import { type FormEvent, useId, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Badge, Button, Card, ErrorPanel, Field, Input, Select } from "@/components/ui";
 import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
+import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatDate, formatIst } from "@/lib/format";
 import type { LibraryDocument, SignedUrl } from "@/lib/types";
 import { STORAGE_KEY, StorageMeter } from "./StorageMeter";
@@ -55,7 +56,7 @@ export function LibraryPage() {
     setActionError(null);
     try {
       const { url } = await apiGet<SignedUrl>(`files/${encodeURIComponent(doc.stored_file_id)}/url`);
-      window.open(url, "_blank", "noopener");
+      startDownload(url);
     } catch (e) {
       setActionError((e as ApiError).detail);
     }

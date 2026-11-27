@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import { startDownload } from "@/lib/download";
 import type { LibraryDocument } from "@/lib/types";
 import { libraryDoc, usage } from "@/test/fixtures";
 import { server } from "@/test/msw";
@@ -10,6 +11,7 @@ import { recordUploads } from "@/test/upload";
 import { LibraryPage } from "./LibraryPage";
 
 vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
+vi.mock("@/lib/download", () => ({ startDownload: vi.fn() }));
 
 const TYPES = ["GST certificate", "PAN card", "Other", "Solvency certificate"];
 
@@ -173,6 +175,7 @@ describe("LibraryPage", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     renderWithSWR(<LibraryPage />);
     await userEvent.setup().click(await screen.findByRole("button", { name: "Download GST registration" }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://storage.example/gst", "_blank", "noopener"));
+    await waitFor(() => expect(startDownload).toHaveBeenCalledWith("https://storage.example/gst"));
+    expect(open).not.toHaveBeenCalled();
   });
 });
