@@ -81,6 +81,18 @@ export interface Enqueued {
   skipped: string[];
 }
 
+/** The tender the Chrome extension is sending portal downloads to (plan 4). */
+export interface ActiveTender {
+  tender_id: string;
+  title: string;
+  portal: Portal;
+  portal_ref: string;
+  reference_no: string | null;
+  portal_url: string | null;
+  expected_documents: string[];
+  expires_at: string;
+}
+
 // --- Documents (plan 3) ---
 
 export type TenderFileKind = "tender_document" | "extra";

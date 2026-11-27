@@ -11,6 +11,7 @@ import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
 import type { Tender, TenderStatus } from "@/lib/types";
+import { GetDocuments } from "./GetDocuments";
 
 const text = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? DASH : String(v));
 const days = (v: number | null) => (v === null ? DASH : `${v} days`);
@@ -95,6 +96,7 @@ export function TenderDetail({ id }: { id: string }) {
         title={t.title}
         actions={
           <>
+            <GetDocuments tender={t} />
             {t.portal_url && (
               <a href={t.portal_url} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
                 Open on portal ↗

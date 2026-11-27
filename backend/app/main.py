@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.active_tender.routes import router as active_tender_router
 from app.auth.routes import router as auth_router
 from app.company.routes import router as company_router
 from app.config import get_settings
@@ -50,6 +51,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     app.include_router(files_router)
     app.include_router(library_router)
     app.include_router(company_router)
+    app.include_router(active_tender_router)
     return app
 
 

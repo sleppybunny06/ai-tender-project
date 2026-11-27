@@ -12,10 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep
-from app.config import get_settings
+from app.files.attach import attach_uploads, file_rows
 from app.files.schemas import (
     ExpectedDocument,
-    RejectedFile,
     SignedUrlOut,
     StorageUsageOut,
     TenderFileKind,
@@ -23,15 +22,14 @@ from app.files.schemas import (
     TenderFilesOut,
     UploadOut,
 )
-from app.files.service import UploadRejected, clean_filename, ingest_upload, storage_usage
+from app.files.service import storage_usage
 from app.files.store import FileStore, FileStoreError, get_file_store
-from app.models import LibraryDocument, StoredFile, Tender, TenderFile, User
+from app.models import LibraryDocument, StoredFile, Tender, TenderFile
 from app.tenders import service as tenders
 
 router = APIRouter(tags=["files"])
 StoreDep = Annotated[FileStore, Depends(get_file_store)]
 URL_EXPIRES_IN = 300
-STATUSES_BEFORE_DOCUMENTS = ("new", "shortlisted")
 
 
 def normalise_name(name: str) -> str:
@@ -61,23 +59,6 @@ async def _tender_or_404(session: AsyncSession, company_id: uuid.UUID, tender_id
     return tender
 
 
-async def _file_rows(session: AsyncSession, company_id: uuid.UUID, *where) -> list[TenderFileOut]:
-    rows = await session.execute(
-        select(TenderFile, StoredFile, User.name)
-        .join(StoredFile, StoredFile.id == TenderFile.stored_file_id)
-        .outerjoin(User, User.id == TenderFile.uploaded_by)
-        .where(TenderFile.company_id == company_id, TenderFile.removed_at.is_(None), *where)
-        .order_by(TenderFile.created_at, TenderFile.filename)
-    )
-    return [
-        TenderFileOut(
-            id=tf.id, stored_file_id=sf.id, filename=tf.filename, kind=tf.kind, size=sf.size,
-            content_type=sf.content_type, uploaded_by_name=name, created_at=tf.created_at,
-        )
-        for tf, sf, name in rows.all()
-    ]
-
-
 @router.post("/tenders/{tender_id}/files", response_model=UploadOut)
 async def upload_files(
     tender_id: uuid.UUID,
@@ -88,79 +69,13 @@ async def upload_files(
     kind: Annotated[TenderFileKind, Form()] = "tender_document",
 ) -> UploadOut:
     tender = await _tender_or_404(session, user.company_id, tender_id)
-    cap = get_settings().max_upload_bytes
-    attached_ids: list[uuid.UUID] = []
-    renamed: list[dict[str, str]] = []
-    rejected: list[RejectedFile] = []
-    skipped: list[str] = []
-
-    for upload in files:
-        raw_name = upload.filename or "file"
-        data = await upload.read(cap + 1)  # one byte over the cap is enough to know it is too big
-        try:
-            result = await ingest_upload(session, store, user.company_id, raw_name, data, upload.content_type)
-        except UploadRejected as exc:
-            rejected.append(RejectedFile(filename=clean_filename(raw_name), status=exc.status, message=exc.message))
-            continue
-        except FileStoreError:
-            rejected.append(
-                RejectedFile(filename=clean_filename(raw_name), status=502, message="file storage is unavailable, try again shortly")
-            )
-            continue
-        skipped.extend(result.skipped)
-        for ingested in result.files:
-            existing = await session.scalar(
-                select(TenderFile).where(
-                    TenderFile.tender_id == tender.id,
-                    TenderFile.stored_file_id == ingested.stored.id,
-                    TenderFile.removed_at.is_(None),
-                )
-            )
-            if existing is None:
-                existing = TenderFile(
-                    company_id=user.company_id, tender_id=tender.id, stored_file_id=ingested.stored.id,
-                    filename=ingested.filename, kind=kind, uploaded_by=user.id,
-                )
-                session.add(existing)
-                await session.flush()
-            elif existing.filename != ingested.filename or existing.kind != kind:
-                # Same bytes uploaded again under another name or kind (e.g. renamed to match the
-                # portal's list): the one attachment takes what the user just asked for.
-                renamed.append({"from": existing.filename, "to": ingested.filename, "kind": kind})
-                existing.filename = ingested.filename
-                existing.kind = kind
-                await session.flush()
-            if existing.id not in attached_ids:
-                attached_ids.append(existing.id)
-
-    if attached_ids:
-        filenames = [
-            f for (f,) in (await session.execute(select(TenderFile.filename).where(TenderFile.id.in_(attached_ids)))).all()
-        ]
-        await log_activity(
-            session, company_id=user.company_id, user_id=user.id, action="tender.files_uploaded",
-            entity_type="tender", entity_id=tender.id,
-            details={"filenames": filenames, "kind": kind, **({"renamed": renamed} if renamed else {})},
-        )
-        if kind == "tender_document":
-            tender.documents_changed = False
-            if tender.status in STATUSES_BEFORE_DOCUMENTS:
-                previous = await tenders.change_status(session, tender, "documents_received")
-                await log_activity(
-                    session, company_id=user.company_id, user_id=user.id, action="tender.status_changed",
-                    entity_type="tender", entity_id=tender.id, details={"from": previous, "to": "documents_received"},
-                )
-        await session.commit()
-        await session.refresh(tender)  # updated_at is server-set; reload it rather than leave it expired
-
-    by_id = {f.id: f for f in await _file_rows(session, user.company_id, TenderFile.id.in_(attached_ids))} if attached_ids else {}
-    return UploadOut(attached=[by_id[i] for i in attached_ids], rejected=rejected, skipped=skipped)
+    return await attach_uploads(session, store, user, tender, files, kind)
 
 
 @router.get("/tenders/{tender_id}/files", response_model=TenderFilesOut)
 async def list_files(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> TenderFilesOut:
     tender = await _tender_or_404(session, user.company_id, tender_id)
-    files = await _file_rows(session, user.company_id, TenderFile.tender_id == tender.id)
+    files = await file_rows(session, user.company_id, TenderFile.tender_id == tender.id)
     documents = [f for f in files if f.kind == "tender_document"]
 
     expected: list[ExpectedDocument] = []
