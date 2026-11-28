@@ -19,10 +19,29 @@ const text = (v: string | number | null | undefined) => (v === null || v === und
 const days = (v: number | null) => (v === null ? DASH : `${v} days`);
 const emdText = (t: Tender) => (t.emd_exempt ? `${formatInr(t.emd_inr)} (exempt)` : formatInr(t.emd_inr));
 
+const rawText = (t: Tender, key: string) => (typeof t.raw?.[key] === "string" ? (t.raw[key] as string) : null);
+
+// GeM has no page per bid, only documents it always serves as downloads, so its links say what they
+// fetch. A reverse auction links its original bid's document (specifications, terms, annexure links)
+// and, from raw.ra_url, the auction's own document or schedules page.
+function gemLabel(url: string): string {
+  if (url.includes("/list-ra-schedules/")) return "RA schedules on GeM ↗";
+  if (/\/show(direct)?radocumentPdf\//.test(url)) return "Download RA document ↓";
+  if (url.includes("/showbidDocument/")) return "Download bid document ↓";
+  return "Open on GeM ↗";
+}
+
+function portalLinks(t: Tender): { href: string; label: string }[] {
+  if (t.portal !== "gem") return t.portal_url ? [{ href: t.portal_url, label: "Open on portal ↗" }] : [];
+  return [t.portal_url, rawText(t, "ra_url")].filter((u): u is string => !!u).map((href) => ({ href, label: gemLabel(href) }));
+}
+
 function facts(t: Tender): [string, string][] {
+  const parentBid = rawText(t, "parent_bid_number");
   return [
     ["Reference no.", text(t.reference_no)],
     ["Tender ID", t.portal_ref],
+    ...(parentBid ? [["Original bid", parentBid] as [string, string]] : []),
     ["Authority", text(t.authority)],
     ["Organisation", text(t.organisation_chain?.split("||").join(" › "))],
     ["Ministry", text(t.ministry)],
@@ -100,11 +119,11 @@ export function TenderDetail({ id }: { id: string }) {
         actions={
           <>
             <GetDocuments tender={t} />
-            {t.portal_url && (
-              <a href={t.portal_url} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
-                Open on portal ↗
+            {portalLinks(t).map(({ href, label }) => (
+              <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
+                {label}
               </a>
-            )}
+            ))}
             <label>
               <span className={smallLabelClass}>Status</span>
               <Select aria-label="Status" value={t.status} onChange={(e) => changeStatus(e.target.value as TenderStatus)}>

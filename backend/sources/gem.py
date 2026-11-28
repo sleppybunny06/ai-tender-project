@@ -25,6 +25,38 @@ def _first(doc: dict, key: str):
     return value
 
 
+def _int(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _document_links(doc: dict) -> tuple[str | None, dict]:
+    """(main document URL, extra raw fields), using the same links as the cards on GeM's own bid list.
+
+    GeM has no web page per bid, only documents, which it always serves as downloads. A reverse
+    auction (bid type 2) follows an earlier bid, whose document holds the specifications, terms and
+    annexure links, so that is the main document; the auction's own document goes in raw. For
+    schedule-wise auctions GeM links a schedules page instead. Type 5 is a direct auction, with no
+    earlier bid.
+    """
+    b_id = _first(doc, "b_id")
+    if not b_id:
+        return None, {}
+    bid_type = _int(_first(doc, "b_bid_type"))
+    if bid_type == 5:
+        return f"{GEM_BASE}/showdirectradocumentPdf/{b_id}", {}
+    if bid_type != 2:
+        return f"{GEM_BASE}/showbidDocument/{b_id}", {}
+    page = "list-ra-schedules" if _int(_first(doc, "b_eval_type")) > 0 else "showradocumentPdf"
+    auction = f"{GEM_BASE}/{page}/{b_id}"
+    parent_number, parent_id = _first(doc, "b_bid_number_parent"), _first(doc, "b_id_parent")
+    if not (parent_number and parent_id):
+        return auction, {}
+    return f"{GEM_BASE}/showbidDocument/{parent_id}", {"ra_url": auction, "parent_bid_number": str(parent_number)}
+
+
 def parse_gem_response(data: dict) -> list[TenderRecord]:
     docs = (((data or {}).get("response") or {}).get("response") or {}).get("docs") or []
     records = []
@@ -34,6 +66,7 @@ def parse_gem_response(data: dict) -> list[TenderRecord]:
             continue
         b_id = _first(doc, "b_id")
         single_packet = _first(doc, "ba_is_single_packet")
+        document_url, links = _document_links(doc)
         records.append(
             TenderRecord(
                 portal="gem",
@@ -45,12 +78,13 @@ def parse_gem_response(data: dict) -> list[TenderRecord]:
                 published_at=parse_gem_datetime(_first(doc, "final_start_date_sort")),
                 closing_at=parse_gem_datetime(_first(doc, "final_end_date_sort")),
                 covers=None if single_packet is None else (1 if single_packet == 1 else 2),
-                portal_url=f"{GEM_BASE}/showbidDocument/{b_id}" if b_id else None,
+                portal_url=document_url,
                 raw={
                     "b_id": b_id,
                     "quantity": _first(doc, "b_total_quantity"),
                     "is_high_value": _first(doc, "is_high_value"),
                     "bid_type": _first(doc, "b_bid_type"),
+                    **links,
                 },
             )
         )

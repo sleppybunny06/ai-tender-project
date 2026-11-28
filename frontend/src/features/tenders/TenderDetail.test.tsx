@@ -68,6 +68,52 @@ describe("TenderDetail", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("names GeM links by what they are: GeM serves documents, not pages", async () => {
+    serve(tender({ portal: "gem", portal_ref: "GEM/2026/B/8259141", portal_url: "https://bidplus.gem.gov.in/showbidDocument/10148746" }));
+    renderWithSWR(<TenderDetail id="t1" />);
+    const link = await screen.findByRole("link", { name: /Download bid document/ });
+    expect(link).toHaveAttribute("href", "https://bidplus.gem.gov.in/showbidDocument/10148746");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("link", { name: /Open on portal/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Original bid", { selector: "dt" })).not.toBeInTheDocument();
+  });
+
+  it("gives a GeM reverse auction its original bid's document and its own", async () => {
+    serve(
+      tender({
+        portal: "gem",
+        portal_ref: "GEM/2026/R/777320",
+        portal_url: "https://bidplus.gem.gov.in/showbidDocument/10148746",
+        raw: { ra_url: "https://bidplus.gem.gov.in/showradocumentPdf/10217632", parent_bid_number: "GEM/2026/B/8259141" },
+      }),
+    );
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByRole("link", { name: /Download bid document/ })).toHaveAttribute(
+      "href",
+      "https://bidplus.gem.gov.in/showbidDocument/10148746",
+    );
+    expect(screen.getByRole("link", { name: /Download RA document/ })).toHaveAttribute(
+      "href",
+      "https://bidplus.gem.gov.in/showradocumentPdf/10217632",
+    );
+    expect(fact("Original bid")).toHaveTextContent("GEM/2026/B/8259141");
+  });
+
+  it("links a schedule-wise reverse auction to its schedules page", async () => {
+    serve(
+      tender({
+        portal: "gem",
+        portal_url: "https://bidplus.gem.gov.in/showbidDocument/77",
+        raw: { ra_url: "https://bidplus.gem.gov.in/list-ra-schedules/1001", parent_bid_number: "GEM/2026/B/77" },
+      }),
+    );
+    renderWithSWR(<TenderDetail id="t1" />);
+    expect(await screen.findByRole("link", { name: /RA schedules on GeM/ })).toHaveAttribute(
+      "href",
+      "https://bidplus.gem.gov.in/list-ra-schedules/1001",
+    );
+  });
+
   it("hides portal link when there is none", async () => {
     serve(tender({ portal_url: null }));
     renderWithSWR(<TenderDetail id="t1" />);
