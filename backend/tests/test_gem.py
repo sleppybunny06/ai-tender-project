@@ -51,9 +51,36 @@ def test_parse_fixture():
     assert first.ministry == "Ministry of Defence"
     assert first.department == "Department of Military Affairs"
     assert first.closing_at == datetime(2026, 11, 26, 18, 0, tzinfo=IST)
-    assert first.portal_url.endswith("/showbidDocument/10209429")
+    # A reverse auction: the main document is the original bid's (specifications, terms, annexure
+    # links); the auction's own document is kept alongside.
+    assert first.portal_url == "https://bidplus.gem.gov.in/showbidDocument/9827827"
+    assert first.raw["parent_bid_number"] == "GEM/2026/B/7979668"
+    assert first.raw["ra_url"] == "https://bidplus.gem.gov.in/showradocumentPdf/10209429"
     assert first.raw["b_id"] == 10209429
     assert first.raw["quantity"] == 2
+
+
+def _links(**fields) -> tuple[str | None, dict]:
+    [record] = parse_gem_response(_resp([{**_doc(1), **{k: [v] for k, v in fields.items()}}]))
+    return record.portal_url, {k: record.raw[k] for k in ("ra_url", "parent_bid_number") if k in record.raw}
+
+
+def test_document_links_follow_gems_own_list():
+    base = "https://bidplus.gem.gov.in"
+    # an ordinary bid: its own document
+    assert _links(b_bid_type=1) == (f"{base}/showbidDocument/1001", {})
+    # a reverse auction: the original bid's document, plus the auction's
+    parent = {"b_bid_number_parent": "GEM/2026/B/77", "b_id_parent": 77}
+    assert _links(b_bid_type=2, b_eval_type=0, **parent) == (
+        f"{base}/showbidDocument/77",
+        {"ra_url": f"{base}/showradocumentPdf/1001", "parent_bid_number": "GEM/2026/B/77"},
+    )
+    # schedule-wise evaluation: GeM links the auction to its schedules page instead
+    assert _links(b_bid_type=2, b_eval_type=1, **parent)[1]["ra_url"] == f"{base}/list-ra-schedules/1001"
+    # an auction GeM shows without its original bid: the auction's own document
+    assert _links(b_bid_type=2, b_eval_type=0) == (f"{base}/showradocumentPdf/1001", {})
+    # a direct reverse auction (no earlier bid)
+    assert _links(b_bid_type=5) == (f"{base}/showdirectradocumentPdf/1001", {})
 
 
 def test_parse_tolerates_missing_fields():
