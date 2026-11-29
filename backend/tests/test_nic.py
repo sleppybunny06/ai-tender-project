@@ -7,10 +7,11 @@ import httpx
 import pytest
 import respx
 
-from sources.base import CaptchaError, SourceError, WatchSpec
+from sources.base import CaptchaError, PortalDownError, SourceError, WatchSpec
 from sources.nic import (
     NIC_PORTALS,
     NicFetcher,
+    is_maintenance_page,
     parse_detail,
     parse_home_latest,
     parse_org_list,
@@ -154,6 +155,36 @@ async def test_captcha_page_raises():
         async with httpx.AsyncClient() as client:
             with pytest.raises(CaptchaError):
                 await NicFetcher("jharkhand", client, delay=0).fetch(WatchSpec(nic_orgs={"jharkhand": ["BCD EinC"]}), {})
+
+
+def test_maintenance_page_is_recognised_by_its_title():
+    # NIC takes the portals down by redirecting every page to this notice (captured 2026-11-29).
+    assert is_maintenance_page(fx("nic_maintenance.html"))
+    # A working page that merely announces maintenance (home-page news) is not the notice.
+    news = fx("nic_home.html").replace("</body>", "<marquee>Portal will be under maintenance on Sunday</marquee></body>")
+    assert not is_maintenance_page(news)
+    assert not is_maintenance_page(fx("nic_org_list.html"))
+
+
+async def test_maintenance_page_stops_the_run_with_a_plain_message():
+    pages = {"Home": fx("nic_maintenance.html"), "FrontEndTendersByOrganisation": fx("nic_maintenance.html")}
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host="jharkhandtenders.gov.in").mock(side_effect=_portal(pages))
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(PortalDownError, match="^jharkhand: the portal is down for maintenance"):
+                await NicFetcher("jharkhand", client, delay=0).fetch(WatchSpec(nic_orgs={"jharkhand": ["BCD EinC"]}), {})
+    assert route.call_count == 1  # stops at the first page instead of reading on
+
+
+async def test_maintenance_during_detail_pages_stops_the_run():
+    # A detail page that fails normally only skips that tender; maintenance means every page will fail.
+    pages = {"Home": fx("nic_home.html"), "direct:Home": fx("nic_maintenance.html")}
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route(host="jharkhandtenders.gov.in").mock(side_effect=_portal(pages))
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(PortalDownError):
+                await NicFetcher("jharkhand", client, delay=0).fetch(WatchSpec(nic_orgs={"jharkhand": []}), {})
+    assert route.call_count == 2
 
 
 async def test_http_error_raises_source_error():
