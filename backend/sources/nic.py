@@ -14,7 +14,7 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup, Tag
 
-from sources.base import CaptchaError, FetchResult, SourceError, TenderRecord, WatchSpec
+from sources.base import CaptchaError, FetchResult, PortalDownError, SourceError, TenderRecord, WatchSpec
 from sources.http import send_with_retry
 from sources.matching import matches_any
 from sources.parsing import parse_inr, parse_nic_datetime
@@ -26,6 +26,9 @@ NIC_PORTALS = {
 ORG_PAGE_QUERY = "?page=FrontEndTendersByOrganisation&service=page"
 MAX_HOME_ROWS = 10
 
+# NIC takes a portal down by redirecting every page to /Announcement.html, titled "Portal Maintenance". Match the
+# title, not the body: working home pages can announce upcoming maintenance in their news ticker.
+_MAINTENANCE_TITLE_RE = re.compile(r"<title>[^<]*\bmaintenance\b[^<]*</title>", re.I)
 _FILE_RE = re.compile(r"[\w\-. ()]+\.(pdf|xls|xlsx|zip|rar|doc|docx)", re.I)
 _TITLE_CELL_RE = re.compile(r"\[([^\[\]]*)\]\s*\[([^\[\]]*)\]\s*$")
 _ROW_CLASSES = ["even", "odd"]
@@ -60,6 +63,10 @@ def _soup(html: str) -> BeautifulSoup:
 
 def _has_captcha(html: str) -> bool:
     return "captchaText" in html
+
+
+def is_maintenance_page(html: str) -> bool:
+    return bool(_MAINTENANCE_TITLE_RE.search(html))
 
 
 def parse_org_list(html: str) -> list[OrgRow]:
@@ -218,6 +225,8 @@ class NicFetcher:
         self._requests += 1
         target = urljoin(self.base, url)
         resp = await send_with_retry(lambda: self.client.get(target), f"{self.portal}: request", backoff=self.delay * 2)
+        if is_maintenance_page(resp.text):
+            raise PortalDownError(f"{self.portal}: the portal is down for maintenance; the next crawl will try again")
         return resp.text
 
     def _captcha(self, what: str) -> CaptchaError:
@@ -227,7 +236,7 @@ class NicFetcher:
         """One tender's detail page. A failure here skips that tender with a warning; a captcha stops the run."""
         try:
             html = await self._get(href)
-        except CaptchaError:
+        except (CaptchaError, PortalDownError):
             raise
         except SourceError as exc:
             warnings.append(f"{self.portal}: could not read tender {label}: {exc}")

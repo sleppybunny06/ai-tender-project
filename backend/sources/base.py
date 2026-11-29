@@ -59,6 +59,10 @@ class CaptchaError(SourceError):
     """The portal answered with a captcha page where data was expected."""
 
 
+class PortalDownError(SourceError):
+    """The portal shows its maintenance notice instead of any page: nothing to read until it is back."""
+
+
 class TenderSource(Protocol):
     name: str
 
