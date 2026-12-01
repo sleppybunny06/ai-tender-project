@@ -1,7 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tender-app",
-  "main": ".open-next/worker.js",
+  "main": "worker.mjs",
+  // Keeps the free backend awake in office hours; the schedule is explained in src/lib/keepWarm.ts.
+  "triggers": { "crons": ["*/10 2-14 * * 1-6"] },
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {

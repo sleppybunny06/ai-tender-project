@@ -302,6 +302,15 @@ https://tender-api-9erm.onrender.com.
    Worker calls the backend server-to-server. The Chrome extension does call the backend
    directly, so its origin `chrome-extension://bmlbapohahioobdobbmaeaokffhnkfgo` must be in the
    backend's `CORS_ORIGINS` (see "Chrome extension" below).
+5. **Keeping the backend awake:** Render's free plan puts the backend to sleep after 15 idle
+   minutes, and the first visit after that waits 30–40 seconds. The Worker's entry point,
+   `frontend/worker.mjs`, wraps OpenNext's Worker and adds a cron handler that calls the backend's
+   `/health` every 10 minutes from 07:30 to 20:20 IST, Monday to Saturday (`triggers` in
+   `wrangler.jsonc`; schedule explained in `src/lib/keepWarm.ts`). That is about 340 hours a month,
+   inside Render's 750 free hours. Each ping is logged as `[keep-warm]` in the Worker's logs
+   (Cloudflare dashboard → Workers → `tender-app` → Logs). Cloudflare's free plan includes cron
+   triggers. To check it locally: `npx wrangler dev --test-scheduled`, then open
+   `/__scheduled?cron=*/10+2-14+*+*+1-6`.
 
 ### Automatic deploys from GitHub (optional)
 
