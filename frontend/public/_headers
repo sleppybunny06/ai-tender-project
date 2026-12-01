@@ -1,0 +1,5 @@
+# Cloudflare Workers static assets: these files are served without running Next, so their headers live here.
+# Next names them by content hash, so they never change and can be cached for a year.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
