@@ -15,6 +15,13 @@ jobs:
           API_URL: ${{ secrets.API_URL }}
           CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
         run: |
+          # Optional while every portal is crawled by the local runner (docs/deploy.md): the backend then only
+          # records "handled by local runner", and the web app's keep-warm cron keeps the backend and database
+          # awake. Without both secrets there is nothing to call, so skip instead of failing twice a day.
+          if [ -z "$API_URL" ] || [ -z "$CRON_TOKEN" ]; then
+            echo "::notice title=Crawl tenders skipped::API_URL and CRON_TOKEN are not both set as repository secrets, so there is nothing to call. Tenders come from the local runner (docs/deploy.md, Local runner)."
+            exit 0
+          fi
           # Free hosts sleep when idle; the first request wakes them, so retry for up to ~2 minutes.
           for i in 1 2 3 4 5 6; do
             if curl -fsS --max-time 30 "$API_URL/health"; then break; fi
