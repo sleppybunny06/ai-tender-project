@@ -8,6 +8,7 @@ the standard library, so it can be copied to an office PC with requirements-runn
 
 import argparse
 import asyncio
+import faulthandler
 import os
 import sys
 from dataclasses import asdict
@@ -23,6 +24,12 @@ from sources.nic import NicFetcher
 SOURCES = ("gem", "cppp", "jharkhand")
 BATCH_SIZE = 100
 USER_AGENT = "Mozilla/5.0 (compatible; TenderApp/0.1)"
+# A portal normally takes 3-15 minutes. One that runs longer is stopped, so the other portals still run.
+SOURCE_TIME_LIMIT = 45 * 60
+# The whole run. If anything at all blocks past this (even outside the network code), Python writes every
+# thread's stack to stderr, which run-crawl.ps1 logs, and exits. It fires before the scheduled task's 3-hour
+# limit, which would kill the process silently.
+RUN_TIME_LIMIT = 150 * 60
 
 
 def make_fetcher(source: str, client: httpx.AsyncClient, delay: float) -> TenderSource:
@@ -43,17 +50,27 @@ def _jsonable(value):
     return value
 
 
-async def _run_source(api: httpx.AsyncClient, source: str, watch: WatchSpec, delay: float) -> bool:
+def _duration(seconds: float) -> str:
+    return f"{round(seconds / 60)} minutes" if seconds >= 60 else f"{seconds:g} seconds"
+
+
+async def _run_source(
+    api: httpx.AsyncClient, source: str, watch: WatchSpec, delay: float, time_limit: float = SOURCE_TIME_LIMIT
+) -> bool:
+    print(f"{source}: started", flush=True)
     resp = await api.get("/ingest/known-refs", params={"portal": source})
     resp.raise_for_status()
     known = {ref: datetime.fromisoformat(c) if c else None for ref, c in resp.json().items()}
     try:
         async with httpx.AsyncClient(timeout=30, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as portal:
-            result = await make_fetcher(source, portal, delay).fetch(watch, known)
+            result = await asyncio.wait_for(make_fetcher(source, portal, delay).fetch(watch, known), time_limit)
     except Exception as exc:  # report every failure to the server so it shows on the status screen
-        message = str(exc) if str(exc) else type(exc).__name__
+        if isinstance(exc, asyncio.TimeoutError):
+            message = f"{source}: stopped after {_duration(time_limit)} without finishing; the next crawl will try again"
+        else:
+            message = str(exc) if str(exc) else type(exc).__name__
         (await api.post("/ingest/tenders", json={"source": source, "records": [], "error": message})).raise_for_status()
-        print(f"{source}: FAILED: {message}")
+        print(f"{source}: FAILED: {message}", flush=True)
         return False
 
     records = [_jsonable(asdict(r)) for r in result.records]
@@ -65,18 +82,20 @@ async def _run_source(api: httpx.AsyncClient, source: str, watch: WatchSpec, del
         resp.raise_for_status()
         created += resp.json()["created"]
         updated += resp.json()["updated"]
-    print(f"{source}: {len(records)} found, {created} new, {updated} updated, {len(result.warnings)} warnings")
+    print(f"{source}: {len(records)} found, {created} new, {updated} updated, {len(result.warnings)} warnings", flush=True)
     return True
 
 
-async def run(api_url: str, token: str, sources: list[str], delay: float = 3.0) -> int:
+async def run(
+    api_url: str, token: str, sources: list[str], delay: float = 3.0, source_time_limit: float = SOURCE_TIME_LIMIT
+) -> int:
     async with httpx.AsyncClient(base_url=api_url.rstrip("/"), headers={"X-Runner-Token": token}, timeout=60) as api:
         resp = await api.get("/ingest/watchlist")
         resp.raise_for_status()
         watch = WatchSpec(**resp.json())
         ok = True
         for source in sources:
-            ok = await _run_source(api, source, watch, delay) and ok
+            ok = await _run_source(api, source, watch, delay, source_time_limit) and ok
     return 0 if ok else 1
 
 
@@ -91,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("a runner token is required (--token or env RUNNER_TOKEN)")
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    faulthandler.dump_traceback_later(RUN_TIME_LIMIT, exit=True)
     return asyncio.run(run(args.api, args.token, args.sources, args.delay))
 
 
