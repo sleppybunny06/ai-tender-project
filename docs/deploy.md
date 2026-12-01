@@ -142,8 +142,11 @@ Windows PC in India instead:
    .\.venv\Scripts\python -m sources.runner_cli --api https://<your-backend> --sources cppp jharkhand
    ```
 
-   It prints one line per portal and exits with code 0 on success, 1 if any portal failed.
-   Failures are also reported to the backend and appear on the status screen.
+   It prints a line when each portal starts and one when it ends, and exits with code 0 on success,
+   1 if any portal failed. Failures are also reported to the backend and appear on the status screen.
+   A portal that takes more than 45 minutes (a normal one takes 3–15) is stopped and reported, and the
+   other portals still run. If the whole run blocks for 2.5 hours, Python prints where every thread is
+   stuck and exits, so the log shows the cause instead of ending at "crawl started".
 3. Schedule it. With a full checkout, `backend/dev/run-crawl.ps1` does everything: it reads the
    token from `$env:RUNNER_TOKEN` or `private-data/deploy-secrets.txt`, wakes the backend, runs
    all three portals and logs to `private-data/runner-logs/` (kept 30 days). Check it first

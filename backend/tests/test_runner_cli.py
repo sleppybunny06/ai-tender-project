@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from decimal import Decimal
@@ -78,6 +79,51 @@ async def test_runner_empty_result_still_reports(monkeypatch):
         code = await runner_cli.run(API, "tok", ["cppp"], delay=0)
     assert code == 0
     assert ingest.call_count == 1
+
+
+class StuckFetcher:
+    async def fetch(self, watch, known):
+        await asyncio.sleep(3600)
+
+
+async def test_a_stuck_portal_is_stopped_and_the_next_one_still_runs(monkeypatch, capsys):
+    fetchers = {"cppp": StuckFetcher(), "jharkhand": FakeFetcher(FetchResult(records=_records(2, "jharkhand")))}
+    monkeypatch.setattr(runner_cli, "make_fetcher", lambda source, client, delay: fetchers[source])
+    with respx.mock(assert_all_called=False) as router:
+        ingest = _mock_api(router)
+        code = await runner_cli.run(API, "tok", ["cppp", "jharkhand"], delay=0, source_time_limit=0.05)
+    assert code == 1
+    stuck, done = (json.loads(c.request.content) for c in ingest.calls)
+    assert stuck["source"] == "cppp" and stuck["records"] == []
+    assert stuck["error"] == "cppp: stopped after 0.05 seconds without finishing; the next crawl will try again"
+    assert done["source"] == "jharkhand" and len(done["records"]) == 2
+    # Each portal says when it starts, so a log that stops shows which portal it stopped in.
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "cppp: started"
+    assert lines[1].startswith("cppp: FAILED: cppp: stopped after")
+    assert lines[2] == "jharkhand: started"
+
+
+def test_time_limits_are_described_in_minutes():
+    assert runner_cli._duration(45 * 60) == "45 minutes"
+    assert runner_cli._duration(90) == "2 minutes"
+    assert runner_cli._duration(0.05) == "0.05 seconds"
+
+
+def test_main_arms_a_watchdog_for_the_whole_run(monkeypatch):
+    armed = []
+    monkeypatch.setattr(runner_cli.faulthandler, "dump_traceback_later", lambda seconds, **kw: armed.append((seconds, kw)))
+    monkeypatch.setattr(runner_cli.asyncio, "set_event_loop_policy", lambda policy: None)
+
+    async def fake_run(api, token, sources, delay):
+        return 0
+
+    monkeypatch.setattr(runner_cli, "run", fake_run)
+    assert runner_cli.main(["--api", API, "--token", "t", "--sources", "gem"]) == 0
+    # Fires before the scheduled task's 3-hour limit kills the process, so the stack dump reaches the log.
+    assert armed == [(runner_cli.RUN_TIME_LIMIT, {"exit": True})]
+    assert runner_cli.RUN_TIME_LIMIT < 3 * 3600
+    assert runner_cli.SOURCE_TIME_LIMIT * len(runner_cli.SOURCES) < runner_cli.RUN_TIME_LIMIT
 
 
 def test_main_requires_token(monkeypatch):
