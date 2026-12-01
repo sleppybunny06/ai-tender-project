@@ -114,6 +114,12 @@ Actions, add:
 
 Run it once by hand (Actions → Crawl tenders → Run workflow) to check it works.
 
+While every portal is set to `runner` (see "Portal reachability"), this workflow is optional: the
+backend only records "handled by local runner", and the web app's keep-warm cron (see "Deploy the
+frontend") already keeps the backend, and with it the database, awake. Without both secrets the
+workflow skips with a notice instead of failing. Add them if a portal is ever crawled by the
+hosted backend.
+
 ## End-to-end check
 
 1. Log in: `POST /auth/login` with the admin's email and password.
