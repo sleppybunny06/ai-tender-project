@@ -179,7 +179,7 @@ export function TenderDetail({ id }: { id: string }) {
           />
         </div>
 
-        <ReadingPanel tenderId={t.id} onChanged={() => mutate()} />
+        <ReadingPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
         <ChecklistPanel tenderId={t.id} />
       </PageBody>
     </>
