@@ -48,9 +48,9 @@ function fileLine(f: FileReading): string {
 }
 
 // With no tender documents there is nothing to read, so the panel says how to get them in rather than offering a
-// button that could only fail. Uploading starts the reading by itself once every listed document is in.
+// button that could only fail. Each tender-document upload starts the reading by itself, a few seconds later.
 function nothingToRead(portal?: Portal): string {
-  const upload = "Upload this tender's documents in the Documents panel, and reading starts by itself once they are all in.";
+  const upload = "Upload this tender's documents in the Documents panel, and reading starts by itself a few seconds after each upload.";
   if (portal === "gem") {
     return "Nothing to read yet. GeM gives no documents to download automatically: Download the bid document with the button at the top of the page, then upload it in the Documents panel, and reading starts by itself.";
   }

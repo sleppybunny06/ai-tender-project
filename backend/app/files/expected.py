@@ -4,11 +4,6 @@ import re
 from collections.abc import Sequence
 from typing import Protocol, TypeVar
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models import Tender, TenderFile
-
 
 class Named(Protocol):
     filename: str
@@ -35,18 +30,3 @@ def find_match(files: Sequence[NamedT], expected_name: str) -> NamedT | None:
     wanted = normalise_name(expected_name)
     exact = next((f for f in files if normalise_name(f.filename) == wanted), None)
     return exact or next((f for f in files if _without_browser_copy(normalise_name(f.filename)) == wanted), None)
-
-
-async def all_expected_received(session: AsyncSession, tender: Tender) -> bool:
-    """Whether every name on the tender's expected list has a live tender document."""
-    documents = list(
-        await session.scalars(
-            select(TenderFile).where(
-                TenderFile.tender_id == tender.id,
-                TenderFile.company_id == tender.company_id,
-                TenderFile.kind == "tender_document",
-                TenderFile.removed_at.is_(None),
-            )
-        )
-    )
-    return all(find_match(documents, name) is not None for name in tender.expected_documents or [])

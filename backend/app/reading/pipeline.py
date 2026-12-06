@@ -9,7 +9,7 @@ import asyncio
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePath
 from typing import Literal
@@ -102,9 +102,17 @@ def field_text(key: str, value: FieldValue) -> str:
 
 
 async def request_reading(
-    session: AsyncSession, tender: Tender, user_id: uuid.UUID | None, trigger: Literal["auto", "manual"]
+    session: AsyncSession,
+    tender: Tender,
+    user_id: uuid.UUID | None,
+    trigger: Literal["auto", "manual"],
+    delay_seconds: float = 0,
 ) -> TenderAnalysis:
-    """The tender's waiting analysis, or a new one with its job queued. Flushes; the caller commits."""
+    """The tender's waiting analysis, or a new one with its job queued. Flushes; the caller commits.
+
+    `delay_seconds` holds the job back a little, so files arriving one request at a time join the waiting
+    analysis instead of starting another reading.
+    """
     queued = await session.scalar(
         select(TenderAnalysis)
         .where(TenderAnalysis.tender_id == tender.id, TenderAnalysis.status == "queued")
@@ -116,7 +124,8 @@ async def request_reading(
     analysis = TenderAnalysis(company_id=tender.company_id, tender_id=tender.id, trigger=trigger, requested_by=user_id)
     session.add(analysis)
     await session.flush()
-    await enqueue(session, JOB_KIND_READ, {"analysis_id": str(analysis.id)})
+    run_after = now() + timedelta(seconds=delay_seconds) if delay_seconds else None
+    await enqueue(session, JOB_KIND_READ, {"analysis_id": str(analysis.id)}, run_after=run_after)
     return analysis
 
 
