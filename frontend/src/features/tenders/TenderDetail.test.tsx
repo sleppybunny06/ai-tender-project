@@ -155,7 +155,7 @@ describe("TenderDetail", () => {
       }),
     );
     renderWithSWR(<TenderDetail id="t1" />);
-    expect(await screen.findByText("The documents have not been read yet.")).toBeInTheDocument();
+    expect(await screen.findByText(/^Nothing to read yet\./)).toBeInTheDocument();
     await userEvent.upload(screen.getByLabelText("Choose files"), new File(["%PDF-1.7"], "NIT.pdf", { type: "application/pdf" }));
     expect(await screen.findByText("Waiting to start…")).toBeInTheDocument();
   });

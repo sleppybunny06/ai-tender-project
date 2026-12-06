@@ -5,7 +5,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, TableShell, smallLabelClass, tableClass } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
-import type { Analysis, AnalysisStatus, ExtractedItem, FileReading, Reading } from "@/lib/types";
+import type { Analysis, AnalysisStatus, ExtractedItem, FileReading, Portal, Reading } from "@/lib/types";
 import { SourceButton } from "./SourceButton";
 
 export const FIELD_LABELS: Record<string, string> = {
@@ -47,7 +47,27 @@ function fileLine(f: FileReading): string {
   return `${f.filename}: ${f.page_count} pages${ocr}${note}`;
 }
 
-export function ReadingPanel({ tenderId, onChanged, pollMs = 3000 }: { tenderId: string; onChanged?: () => void; pollMs?: number }) {
+// With no tender documents there is nothing to read, so the panel says how to get them in rather than offering a
+// button that could only fail. Uploading starts the reading by itself once every listed document is in.
+function nothingToRead(portal?: Portal): string {
+  const upload = "Upload this tender's documents in the Documents panel, and reading starts by itself once they are all in.";
+  if (portal === "gem") {
+    return "Nothing to read yet. GeM gives no documents to download automatically: Download the bid document with the button at the top of the page, then upload it in the Documents panel, and reading starts by itself.";
+  }
+  return `Nothing to read yet. ${upload}`;
+}
+
+export function ReadingPanel({
+  tenderId,
+  portal,
+  onChanged,
+  pollMs = 3000,
+}: {
+  tenderId: string;
+  portal?: Portal;
+  onChanged?: () => void;
+  pollMs?: number;
+}) {
   const base = `tenders/${encodeURIComponent(tenderId)}`;
   // A new function each render: SWR re-checks the interval whenever the data changes, so polling
   // starts as soon as a reading is queued and stops when it ends.
@@ -99,14 +119,16 @@ export function ReadingPanel({ tenderId, onChanged, pollMs = 3000 }: { tenderId:
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {analysis === null ? (
+            {analysis === null && data.files.length === 0 ? (
+              <p className="max-w-prose text-[13.5px] leading-relaxed text-ink-2">{nothingToRead(portal)}</p>
+            ) : analysis === null ? (
               <p className="text-[13.5px] text-ink-2">The documents have not been read yet.</p>
             ) : analysis.status === "failed" ? null : (
               <p role="status" className="text-[13.5px] leading-relaxed text-ink-2">
                 {statusText(analysis)}
               </p>
             )}
-            {analysis === null && (
+            {analysis === null && data.files.length > 0 && (
               <Button onClick={start} disabled={starting}>
                 Read documents
               </Button>

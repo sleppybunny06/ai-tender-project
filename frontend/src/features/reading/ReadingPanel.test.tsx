@@ -110,8 +110,26 @@ describe("ReadingPanel", () => {
     await waitFor(() => expect(posted).toBe(1));
   });
 
-  it("start_without_documents_shows_409_detail", async () => {
+  it("without_documents_explains_the_next_step_instead_of_offering_a_button", async () => {
+    // A button here could only fail ("Upload the tender documents first."), which read as "reading is broken".
     serveReading(reading({ analysis: null, files: [] }));
+    renderPanel();
+    expect(await screen.findByText(/Nothing to read yet\. Upload this tender's documents in the Documents panel/)).toBeInTheDocument();
+    expect(screen.getByText(/reading starts by itself/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read documents" })).not.toBeInTheDocument();
+    expect(screen.queryByText("The documents have not been read yet.")).not.toBeInTheDocument();
+  });
+
+  it("for_gem_says_to_download_the_bid_document_first", async () => {
+    serveReading(reading({ analysis: null, files: [] }));
+    renderWithSWR(<ReadingPanel tenderId="t1" portal="gem" pollMs={20} />);
+    expect(await screen.findByText(/Download the bid document with the button at the top of the page/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read documents" })).not.toBeInTheDocument();
+  });
+
+  it("start_shows_409_detail_when_the_documents_went_away_meanwhile", async () => {
+    // e.g. removed in another tab after this page loaded
+    serveReading(reading({ analysis: null, files: [fileReading({ status: null, page_count: 0 })] }));
     server.use(http.post(ANALYSIS, () => HttpResponse.json({ detail: "Upload the tender documents first." }, { status: 409 })));
     renderPanel();
     await userEvent.click(await screen.findByRole("button", { name: "Read documents" }));
