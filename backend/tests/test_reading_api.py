@@ -190,15 +190,40 @@ async def upload(fclient, headers, tender, name: str, data: bytes, kind: str = "
     return r.json()
 
 
-async def test_auto_start_when_last_expected_document_arrives(fclient, session, company, admin_user, auth_headers):
+async def test_reading_starts_as_soon_as_a_tender_document_is_uploaded(fclient, session, company, admin_user, auth_headers):
+    # It no longer waits for every document on the portal's list: the first one is enough.
     h = auth_headers(admin_user)
     tender = await make_tender(session, company, status="shortlisted", expected_documents=["Tendernotice_1.pdf", "BOQ.xls"])
     await upload(fclient, h, tender, "Tendernotice_1.pdf", make_pdf(NIC_PAGES[0]))
-    assert await read_jobs(session) == 0
-    await upload(fclient, h, tender, "BOQ (1).xls", (FIXTURES / "boq.xls").read_bytes())
     assert await read_jobs(session) == 1
     analysis = await session.scalar(select(TenderAnalysis).where(TenderAnalysis.tender_id == tender.id))
     assert (analysis.trigger, analysis.requested_by, analysis.status) == ("auto", admin_user.id, "queued")
+
+
+async def test_files_uploaded_together_are_read_once(fclient, session, company, admin_user, auth_headers):
+    # The web page sends one request per file. The job waits a few seconds, so the rest of a batch joins the
+    # waiting reading instead of starting another.
+    h = auth_headers(admin_user)
+    tender = await make_tender(session, company, expected_documents=["Tendernotice_1.pdf", "BOQ.xls"])
+    before = await session.scalar(select(func.now()))
+    await upload(fclient, h, tender, "Tendernotice_1.pdf", make_pdf(NIC_PAGES[0]))
+    await upload(fclient, h, tender, "BOQ (1).xls", (FIXTURES / "boq.xls").read_bytes())
+    assert await read_jobs(session) == 1
+    job = await session.scalar(select(Job).where(Job.kind == JOB_KIND_READ))
+    assert 10 <= (job.run_after - before).total_seconds() <= 60
+
+
+async def test_a_document_added_after_a_reading_is_read_again(fclient, session, company, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    tender = await make_tender(session, company)
+    await upload(fclient, h, tender, "NIT.pdf", make_pdf(NIC_PAGES[0]))
+    first = await session.scalar(select(TenderAnalysis).where(TenderAnalysis.tender_id == tender.id))
+    first.status = "done"
+    await session.flush()
+    await upload(fclient, h, tender, "Corrigendum.pdf", make_pdf(NIC_PAGES[1]))
+    assert await read_jobs(session) == 2
+    statuses = sorted((await session.scalars(select(TenderAnalysis.status).where(TenderAnalysis.tender_id == tender.id))).all())
+    assert statuses == ["done", "queued"]
 
 
 async def test_auto_start_for_tender_without_expected_list(fclient, session, company, admin_user, auth_headers):
@@ -210,6 +235,5 @@ async def test_auto_start_for_tender_without_expected_list(fclient, session, com
 async def test_extra_files_do_not_start_reading(fclient, session, company, admin_user, auth_headers):
     h = auth_headers(admin_user)
     tender = await make_tender(session, company, expected_documents=["Tendernotice_1.pdf"])
-    await upload(fclient, h, tender, "Corrigendum.pdf", make_pdf(NIC_PAGES[0]))
     await upload(fclient, h, tender, "Our quote.pdf", make_pdf(NIC_PAGES[1]), kind="extra")
     assert await read_jobs(session) == 0
