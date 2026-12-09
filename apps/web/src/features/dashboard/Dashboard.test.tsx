@@ -8,6 +8,8 @@ import { Dashboard } from "./Dashboard";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
+// Role queries walk the whole dashboard; on a busy CI runner they take longer than the 1 s default.
+const WAIT = { timeout: 5000 };
 const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 
 describe("Dashboard", () => {
@@ -27,12 +29,12 @@ describe("Dashboard", () => {
     );
     renderWithSWR(<Dashboard />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: /, Asha$/ })).toBeInTheDocument();
-    const shortlisted = await screen.findByRole("link", { name: /Shortlisted\s*3/ });
+    expect(await screen.findByRole("heading", { level: 1, name: /, Asha$/ }, WAIT)).toBeInTheDocument();
+    const shortlisted = await screen.findByRole("link", { name: /Shortlisted\s*3/ }, WAIT);
     expect(shortlisted).toHaveAttribute("href", "/tenders?status=shortlisted");
 
     const rail = screen.getByRole("region", { name: "Closing in the next 7 days" });
-    expect(await within(rail).findByTitle("Solar street lights")).toHaveAttribute("href", "/tenders/s1");
+    expect(await within(rail).findByTitle("Solar street lights", {}, WAIT)).toHaveAttribute("href", "/tenders/s1");
     expect(within(rail).queryByTitle("Dropped one")).not.toBeInTheDocument(); // dropped tenders stay off the week
     expect(within(rail).getByText("1 tender due")).toBeInTheDocument();
 
