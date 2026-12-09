@@ -61,6 +61,7 @@ export interface AiStatus {
   enabled: boolean;
   model: string | null;
   ocr_engine: string;
+  document_search: boolean;
 }
 
 export interface TenderPage {

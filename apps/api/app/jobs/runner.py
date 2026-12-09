@@ -10,6 +10,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.assist import JOB_KIND_RANK, rank_new_tenders
+from app.ai.vectors import JOB_KIND_INDEX, index_tender
 from app.config import get_settings
 from app.jobs.crawl import JOB_KIND_CRAWL, run_crawl
 from app.files.store import get_file_store
@@ -32,10 +33,19 @@ async def _rank_handler(session: AsyncSession, payload: dict) -> None:
     await rank_new_tenders(session, uuid.UUID(payload["company_id"]))
 
 
+async def _index_handler(session: AsyncSession, payload: dict) -> None:
+    from app.models import Tender
+
+    tender = await session.get(Tender, uuid.UUID(payload["tender_id"]))
+    if tender is not None:
+        await index_tender(session, get_file_store(), tender)
+
+
 HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
     JOB_KIND_CRAWL: _crawl_handler,
     JOB_KIND_READ: _read_handler,
     JOB_KIND_RANK: _rank_handler,
+    JOB_KIND_INDEX: _index_handler,
 }
 
 

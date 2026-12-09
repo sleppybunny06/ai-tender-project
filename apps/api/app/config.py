@@ -53,6 +53,17 @@ class Settings(BaseSettings):
     ai_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     ai_chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     ai_max_document_chars: int = 600_000  # ~150k tokens of tender text per reading
+    # Retrieval (app/ai/vectors.py): chunk vectors in Cloudflare Vectorize, embedded by Workers AI.
+    # Off when either is empty; the assistant then searches documents by keyword only.
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""  # Vectorize Write + Workers AI Read/Edit
+    vectorize_index: str = "tender-chunks"
+    embedding_model: str = "@cf/baai/bge-m3"  # multilingual (Hindi), 1024 dimensions
+    embedding_dimensions: int = 1024
+    # Vectorize Free stores 5M dimensions: 4,880 chunks at 1024. Keep headroom; raise on Workers Paid.
+    vector_max_chunks: int = 4500
+    chunk_chars: int = 1800
+    chunk_overlap_chars: int = 200
     # Abuse protection (app/middleware.py)
     proxy_token: str = ""  # shared with the web app's Worker; lets it pass the visitor's IP in X-Client-IP
     trusted_proxy_hops: int = 0  # proxies of ours that append to X-Forwarded-For (Render: see docs/deploy.md)

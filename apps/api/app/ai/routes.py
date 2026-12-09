@@ -5,14 +5,17 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import or_, select
 
 from app.activity import log_activity
 from app.ai.assist import assess_tender, rank_new_tenders
 from app.ai.chat import ChatIn, chat_events
 from app.ai.client import AI_OFF, AiError, ai_enabled
-from app.auth.deps import CurrentUser, SessionDep
+from app.ai.vectors import VECTORS_OFF, queue_indexing, vectors_enabled
+from app.auth.deps import AdminUser, CurrentUser, SessionDep
 from app.config import get_settings
 from app.files.store import FileStore, get_file_store
+from app.models import TenderAnalysis, Tender
 from app.reading.queries import tender_or_404
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -22,6 +25,7 @@ class AiStatusOut(BaseModel):
     enabled: bool
     model: str | None
     ocr_engine: str
+    document_search: bool  # chunk vectors in Cloudflare Vectorize
 
 
 def _require_ai() -> None:
@@ -32,7 +36,10 @@ def _require_ai() -> None:
 @router.get("/status", response_model=AiStatusOut)
 async def ai_status(user: CurrentUser) -> AiStatusOut:
     s = get_settings()
-    return AiStatusOut(enabled=ai_enabled(), model=s.ai_model if ai_enabled() else None, ocr_engine=s.ocr_engine)
+    return AiStatusOut(
+        enabled=ai_enabled(), model=s.ai_model if ai_enabled() else None, ocr_engine=s.ocr_engine,
+        document_search=vectors_enabled(),
+    )
 
 
 @router.post("/chat")
@@ -79,3 +86,26 @@ async def rank(user: CurrentUser, session: SessionDep) -> dict:
     except AiError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return {"scored": scored}
+
+
+@router.post("/index")
+async def index_all(user: AdminUser, session: SessionDep) -> dict:
+    """Queue document-search indexing for open tenders whose documents were read but aren't indexed
+    (for tenders read before search was set up)."""
+    if not vectors_enabled():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, VECTORS_OFF)
+    from datetime import UTC, datetime
+
+    read = select(TenderAnalysis.tender_id).where(TenderAnalysis.status == "done")
+    tenders = await session.scalars(
+        select(Tender).where(
+            Tender.company_id == user.company_id, Tender.id.in_(read), Tender.status != "dropped",
+            or_(Tender.closing_at.is_(None), Tender.closing_at > datetime.now(UTC)), ~Tender.ai.has_key("index"),
+        ).order_by(Tender.closing_at.asc().nulls_last())
+    )
+    queued = 0
+    for tender in tenders:
+        await queue_indexing(session, tender)
+        queued += 1
+    await session.commit()
+    return {"queued": queued}

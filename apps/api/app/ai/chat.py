@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.assist import assess_tender
 from app.ai.client import AI_OFF, AiError, ai_enabled, get_client, request_options
+from app.ai import vectors
 from app.ai.context import company_brief, search_pages, tender_brief, tender_pages, tender_row
 from app.config import get_settings
 from app.files.store import FileStore
@@ -38,6 +39,17 @@ government tenders (GeM, CPPP, Jharkhand e-procurement), read their documents, a
 Use the tools to look things up; never guess a tender's details, a date, an amount or what a \
 document says. When you state something from a document, cite it as (file name, p. N). Amounts are \
 in rupees with Indian grouping (₹ 1,95,100). Dates are India time.
+
+How to research what documents say (this is where most questions are answered):
+1. Split the question into specific sub-questions (e.g. "Are we eligible?" becomes turnover, \
+experience, registrations, EMD, blacklisting).
+2. Call search_documents once per sub-question, in parallel, with words the tender would use plus \
+synonyms ("EMD earnest money bid security", "turnover annual financial"). Pass the tender's id, or \
+an empty tender_id to search every tender's documents.
+3. If the hits are thin or ambiguous, search again with different words, or read the whole page \
+with read_document_page; clauses often continue on the next page.
+4. Answer only from what you found, citing (file name, p. N) for each point. If the documents \
+don't say, say so rather than filling the gap.
 
 If the user asks about "this tender" and a current tender is given, use that one. If a search finds \
 several tenders, say which you mean. If the documents haven't been read yet, say so and suggest \
@@ -78,10 +90,11 @@ TOOLS = [
         },
     },
     {
-        "name": "search_tender_documents",
-        "description": "Search the text of one tender's documents (including OCR of scans). Returns the best-matching "
-                       "pages with file name, page number and an excerpt. Use several specific words, e.g. 'turnover "
-                       "average annual' or 'EMD exemption MSE'.",
+        "name": "search_documents",
+        "description": "Search tender documents (including OCR of scans) by meaning and by exact words together. "
+                       "Give a tender_id to search one tender, or an empty string to search all the company's tenders. "
+                       "Returns passages with tender, file, file_id, page and text. Use specific words and synonyms, "
+                       "e.g. 'average annual turnover financial year' or 'EMD exemption MSE Udyam'.",
         "strict": True,
         "input_schema": {
             "type": "object",
@@ -92,7 +105,7 @@ TOOLS = [
     },
     {
         "name": "read_document_page",
-        "description": "The full text of one page of a tender document, by file id (from search_tender_documents) and page number.",
+        "description": "The full text of one page of a tender document, by file id (from search_documents) and page number.",
         "strict": True,
         "input_schema": {
             "type": "object",
@@ -125,7 +138,7 @@ TOOLS = [
 TOOL_LABELS = {
     "search_tenders": "Searching tenders",
     "get_tender": "Opening the tender",
-    "search_tender_documents": "Searching the documents",
+    "search_documents": "Searching the documents",
     "read_document_page": "Reading a page",
     "get_company": "Checking the company profile",
     "assess_bid": "Assessing the bid",
@@ -147,6 +160,19 @@ class ChatIn(BaseModel):
         if v[-1].role != "user":
             raise ValueError("the last message must be the user's")
         return v
+
+
+def fuse(*rankings: list[dict], limit: int = 8, k: int = 60) -> list[dict]:
+    """Reciprocal rank fusion of result lists, one entry per (file, page); the first list's text wins."""
+    scores: dict[tuple, float] = {}
+    best: dict[tuple, dict] = {}
+    for ranking in rankings:
+        for rank, hit in enumerate(ranking):
+            key = (hit.get("file_id"), hit.get("page"))
+            scores[key] = scores.get(key, 0.0) + 1 / (k + rank + 1)
+            best.setdefault(key, hit)
+    ordered = sorted(scores, key=lambda key: -scores[key])[:limit]
+    return [{k_: v for k_, v in best[key].items() if k_ != "score"} for key in ordered]
 
 
 class Tools:
@@ -197,12 +223,32 @@ class Tools:
             brief["saved_assessment"] = assessment
         return brief
 
-    async def search_tender_documents(self, tender_id: str, query: str) -> dict:
-        tender = await self._tender(tender_id)
-        files = await tender_pages(self.session, self.store, tender)
-        if not files:
-            return {"results": [], "note": "No documents of this tender have been read yet."}
-        return {"results": search_pages(files, query)}
+    async def search_documents(self, tender_id: str, query: str) -> dict:
+        """Hybrid search: vector hits and keyword hits merged by reciprocal rank fusion, so exact
+        figures and clause numbers (keyword) and paraphrases or Hindi (vectors) both surface."""
+        tender = await self._tender(tender_id) if tender_id.strip() else None
+        notes: list[str] = []
+        semantic: list[dict] = []
+        if vectors.vectors_enabled():
+            try:
+                semantic = await vectors.search(self.company_id, query, tender.id if tender else None, k=12)
+            except vectors.VectorError as exc:
+                notes.append(f"Meaning search unavailable ({exc}); exact-word results only.")
+            if tender is not None and not vectors.indexed_chunks(tender):
+                notes.append("This tender's documents aren't in the meaning index yet.")
+        keyword: list[dict] = []
+        if tender is not None:
+            files = await tender_pages(self.session, self.store, tender)
+            if not files:
+                return {"results": [], "note": "No documents of this tender have been read yet."}
+            keyword = [
+                {"tender_id": str(tender.id), "title": tender.title, "file": hit["file"], "file_id": hit["file_id"],
+                 "page": hit["page"], "text": hit["excerpt"]}
+                for hit in search_pages(files, query, limit=10)
+            ]
+        elif not semantic:
+            notes.append("Searching all tenders needs the meaning index; give a tender_id (find it with search_tenders).")
+        return {"results": fuse(semantic, keyword), **({"note": " ".join(notes)} if notes else {})}
 
     async def read_document_page(self, tender_id: str, file_id: str, page: int) -> dict:
         tender = await self._tender(tender_id)
