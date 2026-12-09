@@ -227,7 +227,7 @@ async def test_chat_runs_tools_and_streams_answer(fclient, session, store, compa
         SimpleNamespace(stop_reason="tool_use", content=[
             text("Looking."),
             tool_use("t1", "search_tenders", {"query": "Ranchi", "status": "any", "closing_within_days": 0, "order": "closing"}),
-            tool_use("t2", "search_tender_documents", {"tender_id": str(tender.id), "query": "EMD amount"}),
+            tool_use("t2", "search_documents", {"tender_id": str(tender.id), "query": "EMD amount"}),
             tool_use("t3", "get_tender", {"tender_id": "not-an-id"}),
         ]),
         SimpleNamespace(stop_reason="end_turn", content=[text("EMD is ₹ 1,95,100 (NIT.pdf, p. 1).")]),

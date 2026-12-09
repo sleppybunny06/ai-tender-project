@@ -294,6 +294,9 @@ the app works as before and the AI buttons are hidden.
   (tender search, tender details, full-text search of the documents, single pages, the profile and
   library, bid assessment) and cites file and page. It knows the tender open on screen.
 
+- **Document search (RAG).** See the next section. Without it the assistant searches one tender's
+  documents by exact words only.
+
 Bank account numbers and PAN are never sent. Tender text and the profile are sent to Anthropic's API.
 
 | Name | Default | What it does |
@@ -307,6 +310,48 @@ Bank account numbers and PAN are never sent. Tender text and the profile are sen
 Cost: the model is priced per token ($4 / $20 per million input / output tokens for Opus 5.5).
 A typical 30-page tender reading is roughly 25-40k input tokens. Ranking runs at low effort in
 batches of 40 tenders. Migration `0005` adds `tenders.ai`.
+
+## Document search (Cloudflare)
+
+The assistant's main tool searches tender documents by meaning and by exact words together. Each
+read document is cut into chunks (a page, or ~1,800-character parts of one, cut at clause breaks
+with a little overlap), embedded by Workers AI (`@cf/baai/bge-m3`, multilingual, so Hindi works),
+and stored in Cloudflare Vectorize with the chunk text, tender, file and page in its metadata.
+Indexing runs as an `ai_index` job after each reading. In chat, Claude splits a question into
+sub-questions, searches each (one tender or all of them), searches again or reads the full page
+when hits are thin, and cites file and page. Vector hits and keyword hits are merged (reciprocal
+rank fusion), so amounts and clause numbers surface as well as paraphrases.
+
+**Setup (once)**, from `apps/web` (wrangler is installed there), signed in with `npx wrangler login`:
+
+```bash
+npx wrangler vectorize create tender-chunks --dimensions=1024 --metric=cosine
+npx wrangler vectorize create-metadata-index tender-chunks --propertyName=company_id --type=string
+npx wrangler vectorize create-metadata-index tender-chunks --propertyName=tender_id --type=string
+```
+
+Create the metadata indexes **before** any vectors are stored: vectors stored earlier aren't
+filtered by them. Then make an API token (My Profile → API Tokens → Create Custom Token) with
+**Account → Vectorize → Edit** and **Account → Workers AI → Read** and **Edit**, and set on the backend:
+
+| Name | Default | What it does |
+| --- | --- | --- |
+| `CLOUDFLARE_ACCOUNT_ID` | empty | Your account id (dashboard sidebar) |
+| `CLOUDFLARE_API_TOKEN` | empty | The token above; with the id, turns search on |
+| `VECTORIZE_INDEX` | `tender-chunks` | Index name |
+| `EMBEDDING_MODEL` | `@cf/baai/bge-m3` | Must match the index's dimensions |
+| `VECTOR_MAX_CHUNKS` | `4500` | Chunk budget, see below |
+| `CHUNK_CHARS` / `CHUNK_OVERLAP_CHARS` | `1800` / `200` | Chunk size |
+
+Tenders read before setup: an admin calls `POST /ai/index` (queues every open, read tender).
+
+**Free plan budget.** Vectorize Free stores 5 million dimensions: 4,880 chunks at 1,024 each,
+roughly 25-40 tenders of 100 pages. Before indexing a tender, dropped tenders and then closed
+ones (longest closed first) are removed from the index to make room. A tender that still doesn't
+fit is indexed up to the budget and marked partial; the assistant's exact-word search still covers
+all its pages. On Workers Paid ($5/month, 10M dimensions included, then $0.05 per 100M) raise
+`VECTOR_MAX_CHUNKS`. Embedding costs about $0.012 per million tokens (a 100-page tender is
+roughly 60k tokens) and Workers AI's free daily allowance covers light use.
 
 ## Security and abuse protection
 
@@ -347,6 +392,7 @@ floods are dropped at Cloudflare's edge.
 | ONNX Runtime | MIT | Runs the RapidOCR models. |
 | OpenCV (headless) | Apache-2.0 | Image handling for RapidOCR. |
 | Anthropic Python SDK | MIT | Claude API client (AI features). |
+| BGE-M3 (via Cloudflare Workers AI) | MIT | Embeddings for document search. |
 | openpyxl | MIT | Excel `.xlsx` |
 | xlrd | BSD | Excel `.xls` |
 | python-docx | MIT | Word `.docx` |

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.activity import log_activity
 from app.ai.client import AiError, ai_enabled
 from app.ai.reading import AiReading, parse_field, quote_found, read_with_ai
+from app.ai.vectors import queue_indexing
 from app.config import Settings, get_settings
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
@@ -535,4 +536,5 @@ async def _extract_and_finish(
         session, company_id=tender.company_id, user_id=analysis.requested_by, action="tender.documents_read",
         entity_type="tender", entity_id=tender.id, details={"analysis_id": str(analysis.id), **counts},
     )
+    await queue_indexing(session, tender)  # chunk vectors for the assistant's search
     await session.commit()
