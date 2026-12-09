@@ -1,5 +1,5 @@
 {
-  "name": "send-to-tender-app",
+  "name": "extension",
   "private": true,
   "type": "module",
   "scripts": {

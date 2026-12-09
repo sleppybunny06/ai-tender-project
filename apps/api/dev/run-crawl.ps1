@@ -14,8 +14,8 @@
 #>
 param(
     [string]$Api = "https://tender-api-9erm.onrender.com",
-    [string]$SecretsFile = (Join-Path $PSScriptRoot "..\..\private-data\deploy-secrets.txt"),
-    [string]$LogDir = (Join-Path $PSScriptRoot "..\..\private-data\runner-logs"),
+    [string]$SecretsFile = (Join-Path $PSScriptRoot "..\..\..\private-data\deploy-secrets.txt"),
+    [string]$LogDir = (Join-Path $PSScriptRoot "..\..\..\private-data\runner-logs"),
     [switch]$Check
 )
 

@@ -2,9 +2,9 @@ name: Extension CI
 
 on:
   push:
-    paths: ["extension/**", ".github/workflows/extension-ci.yml"]
+    paths: ["apps/extension/**", ".github/workflows/extension-ci.yml"]
   pull_request:
-    paths: ["extension/**", ".github/workflows/extension-ci.yml"]
+    paths: ["apps/extension/**", ".github/workflows/extension-ci.yml"]
 
 jobs:
   test:
@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 5
     defaults:
       run:
-        working-directory: extension
+        working-directory: apps/extension
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -12,4 +12,6 @@ private-data/
 supabase/.temp/
 
 # Local file store (FILE_STORE=local)
-backend/data/
+apps/api/data/
+.turbo/
+.DS_Store
