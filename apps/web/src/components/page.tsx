@@ -4,7 +4,7 @@ import { Eyebrow, cx } from "./ui";
 
 // Page frame: a full-width header band (eyebrow, big title, grey lead) over a centred body.
 
-export const container = "mx-auto w-full max-w-[1200px] px-6";
+export const container = "mx-auto w-full max-w-[1240px] px-5 sm:px-8 lg:px-10";
 
 export function PageHeader({
   eyebrow,
@@ -12,7 +12,6 @@ export function PageHeader({
   description,
   actions,
   back,
-  size = "lg",
   children,
 }: {
   eyebrow?: ReactNode;
@@ -20,33 +19,22 @@ export function PageHeader({
   description?: ReactNode;
   actions?: ReactNode;
   back?: ReactNode;
-  /** lg for section pages; md for long titles such as a tender's name. */
-  size?: "lg" | "md";
   children?: ReactNode;
 }) {
   return (
-    <section className="relative overflow-hidden border-b border-line">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(55%_110%_at_70%_0%,rgba(99,102,241,0.07),transparent_70%)]"
-      />
-      <div className={cx(container, "relative pb-10 pt-10 sm:pb-12 sm:pt-14")}>
+    <section>
+      <div className={cx(container, "pb-2 pt-8 sm:pt-10")}>
         {back && <div className="mb-6">{back}</div>}
         <div className="grid grid-cols-1 gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-          <div className={cx("min-w-0 space-y-4", size === "lg" ? "max-w-[640px]" : "max-w-[820px]")}>
+          <div className="min-w-0 max-w-[680px] space-y-2.5">
             {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
-            <h1
-              className={cx(
-                "break-words font-medium text-ink",
-                size === "lg" ? "text-display-sm sm:text-display" : "text-title-sm sm:text-title",
-              )}
-            >
+            <h1 className="break-words text-title-sm font-medium text-ink sm:text-title">
               {title}
             </h1>
-            {description && <div className="max-w-[620px] text-lead text-ink-2">{description}</div>}
+            {description && <div className="max-w-[640px] text-[14.5px] leading-relaxed text-ink-2">{description}</div>}
             {children}
           </div>
-          {actions && <div className="flex flex-wrap items-end gap-3">{actions}</div>}
+          {actions && <div className="flex flex-wrap items-center gap-3">{actions}</div>}
         </div>
       </div>
     </section>
@@ -54,7 +42,7 @@ export function PageHeader({
 }
 
 export function PageBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx(container, "space-y-6 py-10", className)}>{children}</div>;
+  return <div className={cx(container, "space-y-6 pb-14 pt-6", className)}>{children}</div>;
 }
 
 export function BackLink({ href, children }: { href: string; children: ReactNode }) {

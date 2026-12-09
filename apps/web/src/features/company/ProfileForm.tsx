@@ -2,7 +2,7 @@
 
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import useSWR from "swr";
-import { Button, Card, ErrorPanel, Input, Textarea, labelClass } from "@/components/ui";
+import { Button, Card, ErrorPanel, Input, Textarea, labelClass, CardSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import type { CompanyProfile } from "@/lib/types";
 
@@ -61,7 +61,7 @@ const same = (a: FormState, b: FormState) => JSON.stringify(toBody(a)) === JSON.
 export function ProfileForm() {
   const { data, error, mutate } = useSWR<CompanyProfile, ApiError>(PROFILE_KEY, fetcher);
   if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
-  if (!data) return <p className="text-[13.5px] text-ink-2">Loading the company profile…</p>;
+  if (!data) return <CardSkeleton label="Loading the company profile" lines={8} />;
   return <Editor key={data.id} initial={data} onSaved={(p) => mutate(p, { revalidate: false })} />;
 }
 

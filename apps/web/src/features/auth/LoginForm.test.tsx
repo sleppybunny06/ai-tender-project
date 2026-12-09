@@ -39,7 +39,7 @@ describe("LoginForm", () => {
     server.use(http.post("*/api/auth/login", () => HttpResponse.json({ ok: true })));
     render(<LoginForm next="https://evil.example" />);
     await submit();
-    expect(goTo).toHaveBeenCalledWith("/tenders");
+    expect(goTo).toHaveBeenCalledWith("/dashboard");
   });
 
   it("login_wrong_password_message", async () => {

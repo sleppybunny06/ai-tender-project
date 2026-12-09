@@ -28,7 +28,7 @@ const DAY_MS = 24 * 3600_000;
 const IST_OFFSET_MS = 5.5 * 3600_000;
 
 /** Calendar day number in IST, so "today"/"tomorrow" match the wall calendar in India. */
-const istDay = (d: Date) => Math.floor((d.getTime() + IST_OFFSET_MS) / DAY_MS);
+export const istDay = (d: Date) => Math.floor((d.getTime() + IST_OFFSET_MS) / DAY_MS);
 
 export function closingLabel(
   iso: string | null | undefined,

@@ -20,6 +20,7 @@ from app.auth.security import (
     hash_password,
     verify_password,
 )
+from app.middleware import client_ip
 from app.models import User
 
 router = APIRouter(tags=["auth"])
@@ -64,7 +65,7 @@ class UserUpdate(BaseModel):
 @router.post("/auth/login", response_model=TokenPair)
 async def login(body: LoginIn, request: Request, session: SessionDep) -> TokenPair:
     email = body.email.strip().lower()
-    ip = request.client.host if request.client else "unknown"
+    ip = client_ip(request.scope)
     wait = login_limiter.retry_after(email, ip)
     if wait is not None:
         raise HTTPException(

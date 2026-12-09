@@ -2,7 +2,7 @@
 
 import { type DragEvent, useId, useRef, useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, cx, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
+import { Badge, Button, Card, cx, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass, LinesSkeleton } from "@/components/ui";
 import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
 import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatIst } from "@/lib/format";
@@ -92,7 +92,7 @@ export function TenderFilesPanel({ tenderId, portal, onChanged }: { tenderId: st
     <Card className="space-y-6 sm:p-7">
       <Eyebrow as="h2">Documents</Eyebrow>
       {!data ? (
-        <p className="text-[13.5px] text-ink-2">Loading files…</p>
+        <LinesSkeleton label="Loading files" lines={3} />
       ) : (
         <>
           {portal === "gem" && data.files.length === 0 && <Notice tone="info">{GEM_HINT}</Notice>}
@@ -193,7 +193,7 @@ export function TenderFilesPanel({ tenderId, portal, onChanged }: { tenderId: st
         <label htmlFor={kindId} className="sr-only">
           File type
         </label>
-        <Select id={kindId} className="h-8 text-[13px]" value={kind} onChange={(e) => setKind(e.target.value as TenderFileKind)} disabled={uploading !== null}>
+        <Select id={kindId} value={kind} onChange={(e) => setKind(e.target.value as TenderFileKind)} disabled={uploading !== null}>
           <option value="tender_document">Tender document</option>
           <option value="extra">Other file for this tender</option>
         </Select>

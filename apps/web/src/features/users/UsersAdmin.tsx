@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, ErrorPanel, Field, Input, SectionTitle, Select, TableShell, cx, tableClass } from "@/components/ui";
+import { Badge, Button, Card, ErrorPanel, Field, Input, SectionTitle, Select, TableShell, cx, tableClass, CardSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher, useMe } from "@/lib/api";
 import { formatIst } from "@/lib/format";
 import type { User } from "@/lib/types";
@@ -17,7 +17,7 @@ export function UsersAdmin() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (meError) return <ErrorPanel message={meError.detail} />;
-  if (!me) return <p className="text-[13.5px] text-ink-2">Loading…</p>;
+  if (!me) return <CardSkeleton label="Loading users" lines={4} />;
   if (!isAdmin) return <Card className="text-[13.5px] text-ink-2">Only admins can manage users.</Card>;
 
   async function patch(id: string, body: Partial<User> | { password: string }) {
