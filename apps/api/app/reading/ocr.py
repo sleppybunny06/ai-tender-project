@@ -1,4 +1,7 @@
-"""OCR with the Tesseract command-line program (Apache-2.0), one page image at a time.
+"""OCR, one page image at a time: RapidOCR first (better on tables, stamps and low-contrast scans),
+Tesseract for the pages RapidOCR reads poorly (Hindi: its models are English and Chinese).
+
+Tesseract is the command-line program (Apache-2.0).
 
 It runs as a separate process at the lowest priority (`nice -n 19` on Linux) with one thread, so a
 long scan on Render's small free instance doesn't stop the app from answering requests.
@@ -8,8 +11,12 @@ import asyncio
 import contextlib
 import os
 import shutil
+import json
 import subprocess
+import sys
 import tempfile
+
+from app.config import Settings
 
 
 class OcrUnavailable(Exception):
@@ -18,6 +25,54 @@ class OcrUnavailable(Exception):
 
 class OcrFailed(Exception):
     """Tesseract could not read this page."""
+
+
+def rapid_available() -> bool:
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+async def read_page_image(png: bytes, settings: Settings) -> str:
+    """The page's text from the configured engine, falling back to Tesseract when RapidOCR is
+    missing, fails, or is unsure of what it read."""
+    rapid: dict | None = None
+    if settings.ocr_engine == "rapid" and rapid_available():
+        try:
+            rapid = await _rapid_png(png, settings.rapid_ocr_max_side, settings.ocr_timeout_seconds)
+        except OcrFailed:
+            rapid = None
+        if rapid and rapid["confidence"] >= settings.rapid_ocr_min_confidence:
+            return rapid["text"]
+    try:
+        return await ocr_png(png, settings.ocr_languages, settings.ocr_timeout_seconds)
+    except (OcrUnavailable, OcrFailed):
+        if rapid and rapid["text"]:
+            return rapid["text"]  # unsure beats nothing
+        raise
+
+
+async def _rapid_png(png: bytes, max_side: int, timeout: float) -> dict:
+    fd, path = tempfile.mkstemp(suffix=".png")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(png)
+        command = [sys.executable, "-m", "app.reading.rapid_ocr", path, str(max_side)]
+        if os.name == "posix":
+            command = ["nice", "-n", "19", *command]
+        returncode, stdout, stderr = await asyncio.to_thread(_run, command, timeout)
+        if returncode != 0:
+            lines = stderr.decode("utf-8", errors="replace").strip().splitlines()
+            raise OcrFailed(lines[-1] if lines else f"rapidocr exited with {returncode}")
+        try:
+            return json.loads(stdout)
+        except ValueError:
+            raise OcrFailed("rapidocr printed no result") from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
 
 def tesseract_path() -> str | None:

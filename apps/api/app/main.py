@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.active_tender.routes import router as active_tender_router
+from app.ai.routes import router as ai_router
 from app.auth.routes import router as auth_router
 from app.company.routes import router as company_router
 from app.config import get_settings
@@ -12,6 +13,7 @@ from app.files.routes import router as files_router
 from app.jobs.routes import router as jobs_router
 from app.library.routes import router as library_router
 from app.logging_filters import quiet_internal_health_checks
+from app.middleware import BodyLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
 from app.reading.routes import router as reading_router
 from app.tenders.routes import router as tenders_router
 from app.watchlist.routes import router as watchlist_router
@@ -19,6 +21,9 @@ from app.watchlist.routes import router as watchlist_router
 
 def create_app(start_jobs: bool = True) -> FastAPI:
     quiet_internal_health_checks()
+    settings = get_settings()
+    if settings.environment == "production" and len(settings.jwt_secret) < 32:
+        raise RuntimeError("JWT_SECRET must be at least 32 characters in production")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -33,15 +38,27 @@ def create_app(start_jobs: bool = True) -> FastAPI:
         if runner is not None:
             await runner.stop()
 
-    app = FastAPI(title="Tender API", lifespan=lifespan)
+    docs = settings.enable_docs if settings.enable_docs is not None else settings.environment == "development"
+    app = FastAPI(
+        title="Tender API",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
+    # Last added runs first: security headers wrap everything, then CORS (so 429/413 still carry
+    # CORS headers for the extension), then the rate limit, then the body cap.
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(RateLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=get_settings().cors_origins,
+        allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
         max_age=600,
     )
+    app.add_middleware(SecurityHeadersMiddleware)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -57,6 +74,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     app.include_router(company_router)
     app.include_router(active_tender_router)
     app.include_router(reading_router)
+    app.include_router(ai_router)
     return app
 
 

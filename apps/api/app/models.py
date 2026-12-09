@@ -94,6 +94,8 @@ class Tender(TimestampMixin, Base):
     raw: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     status: Mapped[str] = mapped_column(String(30), default="new", server_default="new")
     documents_changed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Claude's results: {"reading": {...}, "assessment": {...}, "relevance": {...}} (app/ai)
+    ai: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class WatchItem(TimestampMixin, Base):
@@ -256,7 +258,7 @@ class TenderAnalysis(TimestampMixin, Base):
 
 class ExtractedItem(TimestampMixin, Base):
     """A value, eligibility criterion, required document or annexure read from a tender's documents
-    (source "rule") or added by a user (source "user"). Never deleted: removed or superseded."""
+    (source "rule"), by Claude (source "ai") or added by a user (source "user"). Never deleted: removed or superseded."""
 
     __tablename__ = "extracted_items"
     __table_args__ = (Index("ix_extracted_items_tender_id", "tender_id"),)

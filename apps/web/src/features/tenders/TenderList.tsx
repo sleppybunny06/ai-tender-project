@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { ClosingBadge, StatusBadge } from "@/components/badges";
-import { Button, Card, EmptyState, ErrorPanel, TableShell, cx, tableClass } from "@/components/ui";
+import { Tabs } from "@/components/Tabs";
+import { Badge, Button, Card, EmptyState, ErrorPanel, Select, TableShell, cx, tableClass, TableSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { formatInr, formatIst } from "@/lib/format";
+import { rememberTenderList } from "@/lib/lastList";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
 import type { TenderPage, TenderStatus } from "@/lib/types";
 import { TenderFilters } from "./TenderFilters";
@@ -26,9 +28,11 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
     const fromUrl = parseQuery(initialQuery);
     if (toUrlQuery(query) !== toUrlQuery(fromUrl)) setQuery(fromUrl);
   }
+  // Remember this exact list (filters, page) for the breadcrumb and back link on a tender's page.
+  useEffect(() => rememberTenderList(toUrlQuery(query)), [query]);
   // The "now" used for open-tenders-only is fixed per query, so SWR keeps a stable key.
   const key = useMemo(() => `tenders?${buildTenderQuery(query)}`, [query]);
-  const { data, error, isLoading, mutate } = useSWR<TenderPage, ApiError>(key, fetcher, { keepPreviousData: true });
+  const { data, error, isLoading, isValidating, mutate } = useSWR<TenderPage, ApiError>(key, fetcher, { keepPreviousData: true });
 
   function update(changes: TenderQuery, resetPage = true) {
     const next = { ...query, ...changes, ...(resetPage ? { page: undefined } : {}) };
@@ -58,32 +62,28 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
         <TenderFilters query={query} onApply={(c) => update(c)} />
       </Card>
 
-      {/* The baseline is an inset shadow, so the active tab's border can sit on it without overflowing. */}
-      <div role="tablist" className="no-scrollbar flex gap-6 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
-        {TABS.map((s) => {
-          const selected = (query.status ?? "") === s;
-          return (
-            <button
-              key={s || "all"}
-              role="tab"
-              type="button"
-              aria-selected={selected}
-              onClick={() => update({ status: s })}
-              className={cx(
-                "shrink-0 whitespace-nowrap border-b-2 pb-3 pt-1 text-[14px] tracking-[-0.01em] transition-colors",
-                selected ? "border-ink text-ink" : "border-transparent text-ink-2 hover:text-ink",
-              )}
-            >
-              {s ? STATUS_LABELS[s] : "All"}
-            </button>
-          );
-        })}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          label="Tender stage"
+          items={TABS.map((s) => ({ value: s, label: s ? STATUS_LABELS[s] : "All" }))}
+          value={query.status ?? ""}
+          onChange={(s) => update({ status: s })}
+        />
+        <label className="flex items-center gap-2">
+          <span className="text-[13px] text-ink-2">Sort</span>
+          <Select aria-label="Sort" className="w-auto" value={query.sort ?? ""} onChange={(e) => update({ sort: e.target.value })}>
+            <option value="">Closing soonest</option>
+            <option value="relevance">Best match (AI)</option>
+          </Select>
+        </label>
       </div>
 
       {error && <ErrorPanel message={error.detail} onRetry={() => mutate()} />}
       {actionError && <ErrorPanel message={actionError} />}
 
       {!error && (
+        // While a new tab or filter loads, the previous rows stay but dim, so the change is visible.
+        <div className={cx("transition-opacity duration-200", isValidating && data ? "opacity-55" : "opacity-100")} aria-busy={isValidating}>
         <TableShell>
           <table className={tableClass.table}>
             <thead className={tableClass.thead}>
@@ -110,6 +110,13 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
                       {t.title}
                     </Link>
                     <div className="mt-1 text-[12.5px] leading-relaxed text-ink-2">{[t.reference_no, t.authority].filter(Boolean).join(" · ")}</div>
+                    {t.ai?.relevance && (
+                      <div className="mt-1.5" title={t.ai.relevance.reason}>
+                        <Badge tone={t.ai.relevance.score >= 80 ? "green" : t.ai.relevance.score >= 50 ? "blue" : "grey"}>
+                          Match {t.ai.relevance.score}
+                        </Badge>
+                      </div>
+                    )}
                   </td>
                   <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{PORTAL_LABELS[t.portal]}</td>
                   <td className={cx(tableClass.td, "whitespace-nowrap")}>
@@ -140,8 +147,9 @@ export function TenderList({ initialQuery, onQueryChange }: { initialQuery: stri
             </tbody>
           </table>
           {data && data.items.length === 0 && <EmptyState>No tenders match these filters.</EmptyState>}
-          {isLoading && !data && <EmptyState>Loading tenders…</EmptyState>}
+          {isLoading && !data && <TableSkeleton label="Loading tenders" rows={8} cols={6} />}
         </TableShell>
+        </div>
       )}
 
       {data && total > 0 && (

@@ -34,6 +34,33 @@ export interface Tender {
   documents_changed: boolean;
   created_at: string;
   updated_at: string;
+  ai?: TenderAi;
+}
+
+// Claude's results kept on a tender (backend app/ai).
+export interface TenderAi {
+  reading?: { summary: string; risks: string[]; model: string; at: string; cut: boolean };
+  assessment?: Assessment;
+  relevance?: { score: number; reason: string; at: string };
+}
+
+export interface Assessment {
+  verdict: "bid" | "no_bid" | "review";
+  fit_score: number;
+  summary: string;
+  strengths: string[];
+  gaps: { criterion: string; issue: string; fix: string }[];
+  missing_documents: string[];
+  questions_for_authority: string[];
+  next_steps: string[];
+  model: string;
+  at: string;
+}
+
+export interface AiStatus {
+  enabled: boolean;
+  model: string | null;
+  ocr_engine: string;
 }
 
 export interface TenderPage {
@@ -231,7 +258,7 @@ export interface ExtractedItem {
   file: ItemSource | null;
   page: number | null;
   snippet: string | null;
-  source: "rule" | "user";
+  source: "rule" | "ai" | "user";
   needs_review: boolean;
   user_edited: boolean;
   checklist_choice: ChecklistChoice;

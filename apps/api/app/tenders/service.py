@@ -54,7 +54,18 @@ async def upsert_tenders(session: AsyncSession, company_id: uuid.UUID, records: 
             updated += 1
         _merge(tender, record)
     await session.flush()
+    if created:
+        from app.ai.assist import queue_ranking  # app.ai reads tenders' reading, which imports this module
+
+        await queue_ranking(session, company_id)
     return UpsertResult(created=created, updated=updated)
+
+
+def _order(sort: str) -> tuple:
+    by_closing = (Tender.closing_at.asc().nulls_last(), Tender.created_at.desc())
+    if sort == "relevance":
+        return (Tender.ai["relevance"]["score"].as_integer().desc().nulls_last(), *by_closing)
+    return by_closing
 
 
 async def list_tenders(session: AsyncSession, company_id: uuid.UUID, f: TenderFilters) -> TenderPage:
@@ -81,7 +92,7 @@ async def list_tenders(session: AsyncSession, company_id: uuid.UUID, f: TenderFi
     rows = await session.execute(
         select(Tender)
         .where(*conditions)
-        .order_by(Tender.closing_at.asc().nulls_last(), Tender.created_at.desc())
+        .order_by(*_order(f.sort))
         .offset((f.page - 1) * f.page_size)
         .limit(f.page_size)
     )
