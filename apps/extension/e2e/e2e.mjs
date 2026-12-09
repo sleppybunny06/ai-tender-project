@@ -8,7 +8,7 @@
 //    E2E_RUNNER_TOKEN (the backend's RUNNER_TOKEN, used to create a test tender with expected
 //    documents). If `playwright` is not installed here, set PLAYWRIGHT_MODULE to a folder whose
 //    node_modules has it.
-// 3. node extension/e2e/e2e.mjs        → prints each check, then "E2E PASS".
+// 3. node apps/extension/e2e/e2e.mjs        → prints each check, then "E2E PASS".
 
 import fs from "node:fs";
 import http from "node:http";

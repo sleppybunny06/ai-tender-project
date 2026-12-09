@@ -4,7 +4,7 @@ reads back a rendered "EMD Amount 50000". Exits 1 on any problem.
 The image leaves out dev/, so mount this file when running it:
 
     docker build -t tender-api-test backend
-    docker run --rm -m 512m -v "<repo>/backend/dev/ocr_smoke.py:/app/dev/ocr_smoke.py:ro" \
+    docker run --rm -m 512m -v "<repo>/apps/api/dev/ocr_smoke.py:/app/dev/ocr_smoke.py:ro" \
         tender-api-test python -m dev.ocr_smoke
 """
 

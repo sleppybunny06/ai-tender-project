@@ -19,7 +19,7 @@ keeps it active.
 
 ## Deploy the backend
 
-The backend is a Docker image built from `backend/Dockerfile`.
+The backend is a Docker image built from `apps/api/Dockerfile`.
 
 ### Render
 
@@ -52,7 +52,7 @@ the Supabase database:
 
 ```powershell
 cd backend
-# DATABASE_URL comes from backend/.env (git-ignored), or set $env:DATABASE_URL first.
+# DATABASE_URL comes from apps/api/.env (git-ignored), or set $env:DATABASE_URL first.
 .\.venv\Scripts\python -m app.cli create-admin --email you@company.com --name "Your Name"
 ```
 
@@ -137,8 +137,8 @@ Windows PC in India instead:
 1. On the backend, set `CRAWL_MODE_<PORTAL>=runner` for each failing portal
    (`CRAWL_MODE_GEM`, `CRAWL_MODE_CPPP`, `CRAWL_MODE_JHARKHAND`). The hosted crawl then
    skips it and the status screen shows "handled by local runner".
-2. On the PC: install Python 3.11+, copy the repo's `backend/sources/` folder and
-   `backend/requirements-runner.txt` into e.g. `C:\TenderRunner\`, then:
+2. On the PC: install Python 3.11+, copy the repo's `apps/api/sources/` folder and
+   `apps/api/requirements-runner.txt` into e.g. `C:\TenderRunner\`, then:
 
    ```powershell
    cd C:\TenderRunner
@@ -153,7 +153,7 @@ Windows PC in India instead:
    A portal that takes more than 45 minutes (a normal one takes 3–15) is stopped and reported, and the
    other portals still run. If the whole run blocks for 2.5 hours, Python prints where every thread is
    stuck and exits, so the log shows the cause instead of ending at "crawl started".
-3. Schedule it. With a full checkout, `backend/dev/run-crawl.ps1` does everything: it reads the
+3. Schedule it. With a full checkout, `apps/api/dev/run-crawl.ps1` does everything: it reads the
    token from `$env:RUNNER_TOKEN` or `private-data/deploy-secrets.txt`, wakes the backend, runs
    all three portals and logs to `private-data/runner-logs/` (kept 30 days). Check it first
    without crawling:
@@ -188,9 +188,9 @@ is attached to. Nothing is ever deleted: "Remove" only hides a file, the blob an
    ```powershell
    supabase projects api-keys --remote=<project-ref> --reveal -o json
    ```
-2. **Bucket.** Create it once, private, from `backend/` (reads the key from the secrets file):
+2. **Bucket.** Create it once, private, from `apps/api/` (reads the key from the secrets file):
    ```powershell
-   .venv\Scripts\python -c "import asyncio; from pathlib import Path; from app.files.store import SupabaseFileStore; s = dict(l.split('=', 1) for l in Path('../private-data/deploy-secrets.txt').read_text().splitlines() if '=' in l and not l.startswith('#')); asyncio.run(SupabaseFileStore('https://' + s['SUPABASE_PROJECT_REF'].strip() + '.supabase.co', s['SUPABASE_SECRET_KEY'].strip(), 'tender-files').ensure_bucket())"
+   .venv\Scripts\python -c "import asyncio; from pathlib import Path; from app.files.store import SupabaseFileStore; s = dict(l.split('=', 1) for l in Path('../../private-data/deploy-secrets.txt').read_text().splitlines() if '=' in l and not l.startswith('#')); asyncio.run(SupabaseFileStore('https://' + s['SUPABASE_PROJECT_REF'].strip() + '.supabase.co', s['SUPABASE_SECRET_KEY'].strip(), 'tender-files').ensure_bucket())"
    ```
    Running it again is harmless (an existing bucket is left as it is).
 3. **Backend environment** (Render):
@@ -277,10 +277,10 @@ model, no API key and nothing to run on anyone's PC.
 
 ## Deploy the frontend (Cloudflare)
 
-The web app in `frontend/` runs as a Cloudflare Worker. Cloudflare's free plan allows
+The web app in `apps/web/` runs as a Cloudflare Worker. Cloudflare's free plan allows
 commercial use.
 
-1. Create a Cloudflare account. In PowerShell, from `frontend/`:
+1. Create a Cloudflare account. In PowerShell, from `apps/web/`:
    ```powershell
    npm install
    npx wrangler login
@@ -310,7 +310,7 @@ https://tender-api-9erm.onrender.com.
    backend's `CORS_ORIGINS` (see "Chrome extension" below).
 5. **Keeping the backend awake:** Render's free plan puts the backend to sleep after 15 idle
    minutes, and the first visit after that waits 30–40 seconds. The Worker's entry point,
-   `frontend/worker.mjs`, wraps OpenNext's Worker and adds a cron handler that calls the backend's
+   `apps/web/worker.mjs`, wraps OpenNext's Worker and adds a cron handler that calls the backend's
    `/health` every 10 minutes from 07:30 to 20:20 IST, Monday to Saturday (`triggers` in
    `wrangler.jsonc`; schedule explained in `src/lib/keepWarm.ts`). That is about 340 hours a month,
    inside Render's 750 free hours. Each ping is logged as `[keep-warm]` in the Worker's logs
@@ -338,15 +338,15 @@ unreachable" for up to a minute; press Retry.
 ## Chrome extension ("Send to Tender App")
 
 The extension sends portal downloads to the tender a user is collecting for. Full install and
-use instructions for staff are in [`extension/README.md`](../extension/README.md).
+use instructions for staff are in [`apps/extension/README.md`](../apps/extension/README.md).
 
 1. **Backend:** add `chrome-extension://bmlbapohahioobdobbmaeaokffhnkfgo` to `CORS_ORIGINS` on
    Render (keep anything already in the list), then redeploy. The ID is fixed by the `key` in
-   `extension/manifest.json`, so it is the same on every computer.
+   `apps/extension/manifest.json`, so it is the same on every computer.
 2. **Database:** migration `0003` adds the active-tender columns. It runs with the other
    migrations when the backend starts (see "Deploy the backend").
-3. **Build the zip:** `extension/src/config.js` pre-fills the server address
-   (`DEFAULT_BACKEND_URL`). Check it is the live backend, then in `extension/`:
+3. **Build the zip:** `apps/extension/src/config.js` pre-fills the server address
+   (`DEFAULT_BACKEND_URL`). Check it is the live backend, then in `apps/extension/`:
 
    ```powershell
    Compress-Archive -Path manifest.json, src, popup, icons -DestinationPath send-to-tender-app.zip -Force

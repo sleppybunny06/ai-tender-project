@@ -1,0 +1,15 @@
+{
+  "name": "ai-tender-project",
+  "private": true,
+  "packageManager": "npm@11.13.0",
+  "workspaces": ["apps/web", "apps/extension"],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint"
+  },
+  "devDependencies": {
+    "turbo": "^2"
+  }
+}
