@@ -2,7 +2,7 @@
 
 import { type FormEvent, useId, useState } from "react";
 import useSWR from "swr";
-import { Button, Card, ErrorPanel, Input, Notice, SectionTitle, Select } from "@/components/ui";
+import { Button, Card, ErrorPanel, Input, Notice, SectionTitle, Select, CardSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { PORTAL_LABELS } from "@/lib/labels";
 import type { Portal, WatchItem, WatchKind } from "@/lib/types";
@@ -12,7 +12,7 @@ const NIC_PORTALS: Portal[] = ["cppp", "jharkhand"];
 export function WatchlistEditor() {
   const { data, error, mutate } = useSWR<WatchItem[], ApiError>("watchlist", fetcher);
   if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
-  if (!data) return <p className="text-[13.5px] text-ink-2">Loading the watch list…</p>;
+  if (!data) return <CardSkeleton label="Loading the watch list" lines={5} />;
 
   const of = (kind: WatchKind) => data.filter((i) => i.kind === kind);
   const refresh = () => mutate();

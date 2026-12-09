@@ -2,23 +2,7 @@
 
 import { type FormEvent, useId, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  ErrorPanel,
-  Field,
-  Input,
-  SectionTitle,
-  Select,
-  TableShell,
-  Textarea,
-  cx,
-  fileInputClass,
-  smallLabelClass,
-  tableClass,
-} from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorPanel, Field, Input, SectionTitle, Select, TableShell, Textarea, cx, fileInputClass, smallLabelClass, tableClass, TableSkeleton } from "@/components/ui";
 import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
 import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatDate, formatIst } from "@/lib/format";
@@ -113,7 +97,9 @@ export function LibraryPage() {
       {error ? (
         <ErrorPanel message={error.detail} onRetry={() => mutate()} />
       ) : !data ? (
-        <p className="text-[13.5px] text-ink-2">Loading documents…</p>
+        <TableShell>
+          <TableSkeleton label="Loading documents" rows={5} cols={4} />
+        </TableShell>
       ) : data.length === 0 ? (
         <Card>
           <EmptyState>{filter ? "No documents of this type." : "No documents yet."}</EmptyState>

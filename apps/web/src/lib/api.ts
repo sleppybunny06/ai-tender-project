@@ -52,7 +52,7 @@ function fieldErrors(body: unknown): Record<string, string> {
 /** Only same-site paths are allowed as a post-login destination (no open redirects). Parsing with
  *  URL catches what string checks miss: browsers treat "\" as "/" and drop tabs and newlines. */
 export function safeNext(next: string | null | undefined): string {
-  const fallback = "/tenders";
+  const fallback = "/dashboard";
   if (typeof next !== "string" || !next.startsWith("/")) return fallback;
   const origin = typeof window === "undefined" ? "http://app.invalid" : window.location.origin;
   let url: URL;

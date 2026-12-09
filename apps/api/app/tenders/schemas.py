@@ -82,6 +82,7 @@ class TenderOut(TenderIn):
     documents_changed: bool
     created_at: datetime
     updated_at: datetime
+    ai: dict = Field(default_factory=dict)  # Claude's reading summary, assessment, relevance (app/ai)
 
 
 class TenderFilters(BaseModel):
@@ -93,6 +94,7 @@ class TenderFilters(BaseModel):
     closing_to: IstDatetime = None
     value_min: Amount = None
     value_max: Amount = None
+    sort: Literal["closing", "relevance"] = "closing"
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=200)
 

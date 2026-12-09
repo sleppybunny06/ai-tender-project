@@ -8,21 +8,22 @@ type Variant = "primary" | "secondary" | "danger" | "ghost";
 type Size = "sm" | "md" | "lg";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-ink text-white hover:bg-black disabled:opacity-40",
+  primary: "bg-navy text-white shadow-[0_1px_2px_rgba(14,26,51,0.2)] hover:bg-navy-2 disabled:opacity-40",
   secondary: "border border-line bg-surface text-ink hover:border-line-strong hover:bg-subtle disabled:opacity-50",
   danger: "border border-line bg-surface text-bad hover:border-red-200 hover:bg-red-50 disabled:opacity-50",
   ghost: "text-ink-2 hover:bg-muted hover:text-ink disabled:opacity-50",
 };
 const sizes: Record<Size, string> = {
   sm: "h-8 px-3 text-[13px]",
-  md: "h-9 px-4 text-[14px]",
+  md: "h-10 px-4 text-[14px]",
   lg: "h-11 px-5 text-[14.4px]",
 };
 
 /** Classes for anything that should look like a button (links included). */
 export function buttonClass(variant: Variant = "primary", size: Size = "md", className?: string) {
   return cx(
-    "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium tracking-[-0.01em] transition-colors disabled:cursor-not-allowed",
+    // Press feedback: a slight scale-down on click, so every button answers the same way.
+    "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium tracking-[-0.01em] transition-[color,background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100",
     variants[variant],
     sizes[size],
     className,
@@ -38,8 +39,9 @@ export function Button({
   return <button type="button" {...props} className={buttonClass(variant, size, className)} />;
 }
 
+// One height for every input and dropdown, so forms line up and targets are easy to hit.
 const control =
-  "h-9 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-[border-color,box-shadow] placeholder:text-ink-3 hover:border-line-strong focus:border-ink/50 focus:ring-4 focus:ring-black/[0.06] disabled:bg-subtle disabled:text-ink-3 aria-[invalid=true]:border-red-400";
+  "h-10 rounded-lg border border-line bg-surface px-3 text-[14px] text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] outline-none transition-[border-color,box-shadow] placeholder:text-ink-3 hover:border-line-strong focus:border-accent/60 focus:ring-4 focus:ring-accent/10 disabled:bg-subtle disabled:text-ink-3 aria-[invalid=true]:border-red-400";
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cx("w-full", control, className)} />;
@@ -55,7 +57,7 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 
 /** Native file input whose button matches our secondary buttons. */
 export const fileInputClass =
-  "block w-full text-[13px] text-ink-2 file:mr-3 file:h-9 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-line file:bg-surface file:px-4 file:text-[13px] file:font-medium file:text-ink file:transition-colors hover:file:bg-subtle";
+  "block w-full text-[13px] text-ink-2 file:mr-3 file:h-10 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-line file:bg-surface file:px-4 file:text-[13px] file:font-medium file:text-ink file:transition-colors hover:file:bg-subtle";
 
 export const labelClass = "block text-[13px] font-medium tracking-[-0.01em] text-ink";
 export const smallLabelClass = "mb-1.5 block text-[12px] font-medium text-ink-2";
@@ -73,12 +75,12 @@ export function Field({ label, htmlFor, children, hint }: { label: string; htmlF
 }
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cx("rounded-xl border border-line bg-surface p-6", className)}>{children}</section>;
+  return <section className={cx("rounded-2xl border border-line bg-surface p-6 shadow-raised", className)}>{children}</section>;
 }
 
-/** Small uppercase label above a heading or a group: "THE PROCESS". */
+/** Small quiet label above a heading or a group. */
 export function Eyebrow({ children, className, as: Tag = "p" }: { children: ReactNode; className?: string; as?: "p" | "h2" | "span" }) {
-  return <Tag className={cx("text-eyebrow font-medium uppercase text-ink-2", className)}>{children}</Tag>;
+  return <Tag className={cx("text-[13px] font-medium tracking-[-0.005em] text-ink-2", className)}>{children}</Tag>;
 }
 
 /** Card heading: a medium-weight title with an optional grey line under it. */
@@ -96,9 +98,9 @@ export function SectionTitle({ id, title, description }: { id?: string; title: R
 type Tone = "slate" | "blue" | "amber" | "green" | "grey" | "red";
 const tones: Record<Tone, { badge: string; dot: string }> = {
   slate: { badge: "border-line bg-surface text-ink", dot: "bg-ink" },
-  blue: { badge: "border-line bg-surface text-ink", dot: "bg-accent" },
-  amber: { badge: "border-line bg-surface text-ink", dot: "bg-warn" },
-  green: { badge: "border-line bg-surface text-ink", dot: "bg-ok" },
+  blue: { badge: "border-accent/15 bg-accent-soft text-accent", dot: "bg-accent" },
+  amber: { badge: "border-marigold/25 bg-marigold-soft text-[#8a5600]", dot: "bg-marigold" },
+  green: { badge: "border-ok/20 bg-[#e7f5ee] text-ok", dot: "bg-ok" },
   grey: { badge: "border-line bg-subtle text-ink-2", dot: "bg-ink-3" },
   red: { badge: "border-red-200 bg-red-50 text-red-700", dot: "bg-bad" },
 };
@@ -185,12 +187,12 @@ export function CheckList({ items, className }: { items: { key: string; title: R
 // `relative` matters: without it, absolutely positioned bits inside the table (the sr-only "Actions"
 // header) escape this scroll box and make the whole page scroll sideways on phones.
 export function TableShell({ children }: { children: ReactNode }) {
-  return <div className="relative overflow-x-auto rounded-xl border border-line bg-surface">{children}</div>;
+  return <div className="relative overflow-x-auto rounded-2xl border border-line bg-surface shadow-raised">{children}</div>;
 }
 export const tableClass = {
   table: "min-w-full text-[13.5px]",
   thead: "border-b border-line bg-subtle/70",
-  th: "whitespace-nowrap px-4 py-3 text-left text-[11px] font-medium uppercase tracking-[0.08em] text-ink-2",
+  th: "whitespace-nowrap px-4 py-3 text-left text-[12px] font-medium text-ink-2",
   tbody: "divide-y divide-line-soft",
   tr: "transition-colors hover:bg-subtle/60",
   td: "px-4 py-3.5",
@@ -198,6 +200,65 @@ export const tableClass = {
 
 export function EmptyState({ children }: { children: ReactNode }) {
   return <p className="px-6 py-14 text-center text-[13.5px] text-ink-2">{children}</p>;
+}
+
+/** One loading placeholder bar. Size it with className (h-4 w-40…). */
+export function Skeleton({ className }: { className?: string }) {
+  return <span aria-hidden className={cx("skeleton block", className)} />;
+}
+
+/** Announces loading to screen readers once, while the skeleton inside shows the shape of what's coming. */
+export function Loading({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div role="status" aria-label={label} aria-busy="true" className={className}>
+      <span className="sr-only">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/** A few skeleton lines inside an existing card. */
+export function LinesSkeleton({ label, lines = 3 }: { label: string; lines?: number }) {
+  return (
+    <Loading label={label} className="space-y-3">
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} className={cx("h-3", i % 3 === 2 ? "w-1/2" : i % 2 ? "w-4/5" : "w-full")} />
+      ))}
+    </Loading>
+  );
+}
+
+/** Skeleton of a card with a title and a few lines: the default for panels. */
+export function CardSkeleton({ label, lines = 3, className }: { label: string; lines?: number; className?: string }) {
+  return (
+    <Loading label={label} className={cx("rounded-2xl border border-line bg-surface p-6 shadow-raised", className)}>
+      <Skeleton className="h-4 w-40" />
+      <div className="mt-5 space-y-3">
+        {Array.from({ length: lines }, (_, i) => (
+          <Skeleton key={i} className={cx("h-3", i % 3 === 2 ? "w-1/2" : i % 2 ? "w-4/5" : "w-full")} />
+        ))}
+      </div>
+    </Loading>
+  );
+}
+
+/** Skeleton rows for a table body: matches the row height of real rows so nothing jumps. */
+export function TableSkeleton({ label, rows = 6, cols = 5 }: { label: string; rows?: number; cols?: number }) {
+  return (
+    <Loading label={label} className="divide-y divide-line-soft">
+      {Array.from({ length: rows }, (_, r) => (
+        <div key={r} className="grid items-center gap-6 px-4 py-4" style={{ gridTemplateColumns: `minmax(0,3fr) repeat(${cols - 1}, minmax(0,1fr))` }}>
+          <div className="space-y-2">
+            <Skeleton className="h-3.5 w-11/12" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+          {Array.from({ length: cols - 1 }, (_, c) => (
+            <Skeleton key={c} className="h-3 w-3/4" />
+          ))}
+        </div>
+      ))}
+    </Loading>
+  );
 }
 
 export { cx };

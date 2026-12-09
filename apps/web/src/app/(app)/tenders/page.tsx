@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page";
-import { buttonClass } from "@/components/ui";
+import { TableShell, TableSkeleton, buttonClass } from "@/components/ui";
 import { TenderList } from "@/features/tenders/TenderList";
 
 function TendersInner() {
@@ -23,17 +23,22 @@ export default function TendersPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
         title="Tenders"
         description="Crawled from GeM, CPPP and Jharkhand twice a day. Shortlist what fits and drop the rest."
         actions={
-          <Link href="/tenders/new" className={buttonClass("secondary")}>
+          <Link href="/tenders/new" className={buttonClass("secondary", "md", "lg:hidden")}>
             Add a tender
           </Link>
         }
       />
       <PageBody>
-        <Suspense fallback={<p className="text-[13.5px] text-ink-2">Loading…</p>}>
+        <Suspense
+          fallback={
+            <TableShell>
+              <TableSkeleton label="Loading tenders" rows={8} cols={6} />
+            </TableShell>
+          }
+        >
           <TendersInner />
         </Suspense>
       </PageBody>

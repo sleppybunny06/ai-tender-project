@@ -1,6 +1,6 @@
 // Tender list filters, kept in the page URL so links and Back work.
 
-export const FILTER_KEYS = ["q", "portal", "status", "authority", "closing_to", "value_min", "value_max", "include_closed", "page"] as const;
+export const FILTER_KEYS = ["q", "portal", "status", "authority", "closing_to", "value_min", "value_max", "include_closed", "sort", "page"] as const;
 export type FilterKey = (typeof FILTER_KEYS)[number];
 export type TenderQuery = Partial<Record<FilterKey, string>>;
 
@@ -35,7 +35,7 @@ export function closingToParam(date: string): string {
 /** The backend request: open tenders only unless closed ones are included. */
 export function buildTenderQuery(q: TenderQuery, now: Date = new Date()): string {
   const params = new URLSearchParams();
-  for (const key of ["q", "portal", "status", "authority", "value_min", "value_max"] as const) {
+  for (const key of ["q", "portal", "status", "authority", "value_min", "value_max", "sort"] as const) {
     if (q[key]) params.set(key, q[key]!);
   }
   if (q.closing_to) params.set("closing_to", closingToParam(q.closing_to));

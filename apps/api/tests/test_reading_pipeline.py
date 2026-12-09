@@ -28,7 +28,7 @@ class FakeOcr:
         self.calls = 0
         self.reply = reply
 
-    async def __call__(self, png: bytes, languages: str, timeout: float) -> str:
+    async def __call__(self, png: bytes, settings) -> str:
         self.calls += 1
         result = self.reply(self.calls)
         if isinstance(result, BaseException):
@@ -39,7 +39,7 @@ class FakeOcr:
 @pytest.fixture
 def fake_ocr(monkeypatch):
     fake = FakeOcr()
-    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    monkeypatch.setattr(pipeline, "read_page_image", fake)
     return fake
 
 
@@ -129,7 +129,7 @@ async def test_garbled_hindi_page_goes_to_ocr(session, store, company, fake_ocr)
 
 async def test_ocr_resumes_after_interruption(session, store, company, monkeypatch):
     fake = FakeOcr(lambda n: asyncio.CancelledError() if n == 2 else f"Scanned page text number {n}")
-    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    monkeypatch.setattr(pipeline, "read_page_image", fake)
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "scan.pdf", make_pdf("", "", ""))
     analysis = await request_reading(session, tender, None, "auto")
@@ -151,7 +151,7 @@ async def test_ocr_resumes_after_interruption(session, store, company, monkeypat
 
 
 async def test_ocr_unavailable_skips_with_message(session, store, company, monkeypatch):
-    monkeypatch.setattr(pipeline, "ocr_png", FakeOcr(lambda n: OcrUnavailable("no tesseract")))
+    monkeypatch.setattr(pipeline, "read_page_image", FakeOcr(lambda n: OcrUnavailable("no tesseract")))
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "scan.pdf", make_pdf("", ""))
     analysis = await read(session, store, tender)
@@ -163,7 +163,7 @@ async def test_ocr_unavailable_skips_with_message(session, store, company, monke
 
 
 async def test_ocr_failure_on_one_page_skips_that_page(session, store, company, monkeypatch):
-    monkeypatch.setattr(pipeline, "ocr_png", FakeOcr(lambda n: OcrFailed("OCR timed out") if n == 1 else "EMD Amount : 5,000"))
+    monkeypatch.setattr(pipeline, "read_page_image", FakeOcr(lambda n: OcrFailed("OCR timed out") if n == 1 else "EMD Amount : 5,000"))
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "scan.pdf", make_pdf("", ""))
     analysis = await read(session, store, tender)
@@ -300,7 +300,7 @@ async def test_changes_made_during_reading_are_not_overwritten(session, store, c
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "scan.pdf", make_pdf(""))
 
-    async def ocr_while_someone_edits(png, languages, timeout):
+    async def ocr_while_someone_edits(png, settings):
         # Another request changes the tender while the scan is read (not through the job's copy).
         await session.execute(
             update(Tender).where(Tender.id == tender.id).values(status="dropped", emd_inr=Decimal("99999"))
@@ -308,14 +308,14 @@ async def test_changes_made_during_reading_are_not_overwritten(session, store, c
         )
         return "EMD Amount : Rs. 25,000"
 
-    monkeypatch.setattr(pipeline, "ocr_png", ocr_while_someone_edits)
+    monkeypatch.setattr(pipeline, "read_page_image", ocr_while_someone_edits)
     await read(session, store, tender)
     assert (tender.status, tender.emd_inr) == ("dropped", Decimal("99999"))
 
 
 async def test_page_that_killed_the_process_is_skipped_on_resume(session, store, company, monkeypatch):
     fake = FakeOcr(lambda n: SystemExit() if n == 2 else f"Scanned page text number {n}")
-    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    monkeypatch.setattr(pipeline, "read_page_image", fake)
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "drawing.pdf", make_pdf("", "", ""))
     analysis = await request_reading(session, tender, None, "auto")
@@ -333,7 +333,7 @@ async def test_page_that_killed_the_process_is_skipped_on_resume(session, store,
 
 async def test_manual_reread_retries_failed_pages(session, store, company, monkeypatch):
     fake = FakeOcr(lambda n: OcrFailed("OCR timed out") if n == 1 else "EMD Amount : 5,000")
-    monkeypatch.setattr(pipeline, "ocr_png", fake)
+    monkeypatch.setattr(pipeline, "read_page_image", fake)
     tender = await make_tender(session, company)
     await attach(session, store, company, tender, "scan.pdf", make_pdf(""))
     await read(session, store, tender, trigger="auto")

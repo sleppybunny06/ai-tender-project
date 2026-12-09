@@ -8,7 +8,7 @@ sleep resumes where it stopped. Extraction and finishing commit together.
 import asyncio
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePath
@@ -18,6 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
+from app.ai.client import AiError, ai_enabled
+from app.ai.reading import AiReading, parse_field, quote_found, read_with_ai
 from app.config import Settings, get_settings
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
@@ -25,10 +27,10 @@ from app.models import DocumentText, ExtractedItem, StoredFile, Tender, TenderAn
 from app.reading.annexures import Annexure, extract_annexures
 from app.reading.convert import PageText, clean_text, convert, render_png
 from app.reading.eligibility import Criterion, extract_eligibility
-from app.reading.fields import FieldHit, extract_fields
+from app.reading.fields import SNIPPET_MAX, FieldHit, extract_fields
 from app.reading.numbers import IST
-from app.reading.ocr import OcrFailed, OcrUnavailable, ocr_png
-from app.reading.requirements import Requirement, extract_requirements
+from app.reading.ocr import OcrFailed, OcrUnavailable, read_page_image
+from app.reading.requirements import Requirement, doc_type_for, extract_requirements, years_required
 from app.reading.sections import normalise
 from app.reading.texts import load_pages, save_pages, text_key
 from app.tenders import service as tenders
@@ -272,7 +274,7 @@ async def _ocr_page(data: bytes, page: int, is_pdf: bool, settings: Settings) ->
         png = await asyncio.to_thread(render_png, data, page, settings.ocr_dpi) if is_pdf else data
     except Exception:  # a damaged page can't be drawn; the rest of the file still can
         raise OcrFailed("the page can't be drawn") from None
-    return await ocr_png(png, settings.ocr_languages, settings.ocr_timeout_seconds)
+    return await read_page_image(png, settings)
 
 
 def _ocr_message(pages: list[PageText], settings: Settings, unavailable: bool) -> str | None:
@@ -307,6 +309,9 @@ class _Found:
     requirements: list[tuple[TenderFile, Requirement]]
     criteria: list[tuple[TenderFile, Criterion]]
     annexures: list[tuple[TenderFile, Annexure]]
+    source: str = "rule"  # "ai" when Claude read the documents
+    rule_fields: set[str] = field(default_factory=set)  # field keys the rules filled in an AI reading
+    review: set[int] = field(default_factory=set)  # id() of AI hits whose quote isn't on the cited page
 
 
 def _is_corrigendum(filename: str) -> bool:
@@ -339,6 +344,80 @@ def _apply_rules(per_file: list[tuple[TenderFile, list[PageText]]]) -> _Found:
     return found
 
 
+def _from_ai(reading: AiReading, per_file: list[tuple[TenderFile, list[PageText]]], rules: _Found) -> _Found:
+    """Claude's reading in the rules' shapes. Items citing a document that doesn't exist are dropped;
+    items whose quote isn't on the cited page are kept for review. Fields Claude didn't find come
+    from the rules."""
+    found = _Found([], [], [], [], source="ai")
+    seen: set[tuple[str, str]] = set()
+
+    def cited(kind: str, text: str, document: int, page: int, quote: str):
+        if not 0 <= document < len(per_file) or not text.strip():
+            return None
+        key = (kind, normalise(text))
+        if key in seen:
+            return None
+        seen.add(key)
+        tender_file, pages = per_file[document]
+        return tender_file, quote_found(quote, pages, page), quote.strip()[:SNIPPET_MAX]
+
+    for f in reading.fields:
+        value = parse_field(f.key, f.value)
+        hit = cited("field", f.key, f.document, f.page, f.quote) if value is not None else None
+        if hit:
+            tender_file, verified, snippet = hit
+            field_hit = FieldHit(f.key, value, f.page, snippet)
+            found.fields.append((tender_file, field_hit))
+            if not verified:
+                found.review.add(id(field_hit))
+    for tender_file, rule_hit in rules.fields:
+        if all(rule_hit.key != existing.key for _, existing in found.fields):
+            found.fields.append((tender_file, rule_hit))
+            found.rule_fields.add(rule_hit.key)
+    for r in reading.required_documents:
+        if hit := cited("required_document", r.text, r.document, r.page, r.quote):
+            tender_file, verified, snippet = hit
+            text = r.text.strip()
+            found.requirements.append(
+                (tender_file, Requirement(text, doc_type_for(text), years_required(text), r.page, snippet, from_list=verified))
+            )
+    for c in reading.eligibility:
+        if hit := cited("eligibility", c.text, c.document, c.page, c.quote):
+            tender_file, verified, snippet = hit
+            criterion = Criterion(c.text.strip(), c.page, snippet)
+            found.criteria.append((tender_file, criterion))
+            if not verified:
+                found.review.add(id(criterion))
+    for a in reading.annexures:
+        if hit := cited("annexure", a.text, a.document, a.page, a.quote):
+            tender_file, verified, snippet = hit
+            annexure = Annexure(a.text.strip(), a.page, snippet)
+            found.annexures.append((tender_file, annexure))
+            if not verified:
+                found.review.add(id(annexure))
+    return found
+
+
+async def _read_with_ai(
+    session: AsyncSession, analysis: TenderAnalysis, per_file: list[tuple[TenderFile, list[PageText]]], rules: _Found
+) -> tuple[_Found, dict | None, str | None]:
+    """(found, the tender's AI reading summary, a note for the analysis message)."""
+    if not ai_enabled() or not any(pages for _, pages in per_file):
+        return rules, None, None
+    analysis.message = "Reading the documents with AI"
+    await session.commit()
+    try:
+        reading, cut = await read_with_ai([(f.filename, pages) for f, pages in per_file])
+    except AiError as exc:
+        return rules, None, f"AI reading failed ({exc}); the rules' reading is shown."
+    summary = {
+        "summary": reading.summary, "risks": reading.risks, "model": get_settings().ai_model,
+        "at": now().isoformat(), "cut": cut,
+    }
+    note = "The documents were too long: AI read the first part." if cut else None
+    return _from_ai(reading, per_file, rules), summary, note
+
+
 async def _extract_and_finish(
     session: AsyncSession, store: FileStore, analysis: TenderAnalysis, tender: Tender,
     files: list[tuple[TenderFile, StoredFile]], texts: dict[uuid.UUID, DocumentText],
@@ -353,6 +432,7 @@ async def _extract_and_finish(
         ocr_pages += sum(p.method == "ocr" for p in pages)
         per_file.append((tender_file, [p for p in pages if p.method in ("text", "ocr")]))
     found = await asyncio.to_thread(_apply_rules, per_file)
+    found, ai_summary, ai_note = await _read_with_ai(session, analysis, per_file, found)
     # The tender may have changed while the scans were read (status, a value typed in): work from
     # the row as it is now, locked until this commits.
     tender = await session.get(Tender, tender.id, populate_existing=True, with_for_update=True)
@@ -363,7 +443,7 @@ async def _extract_and_finish(
             select(ExtractedItem).where(ExtractedItem.tender_id == tender.id, ExtractedItem.superseded_at.is_(None))
         )
     )
-    superseded = [i for i in current if i.source == "rule" and not i.user_edited and i.removed_at is None]
+    superseded = [i for i in current if i.source in ("rule", "ai") and not i.user_edited and i.removed_at is None]
     for item in superseded:
         item.superseded_at = stamp
     # The team's work wins: their edited or added items, and items they removed, are not added again.
@@ -376,10 +456,14 @@ async def _extract_and_finish(
         if i.kind == "required_document" and (i.checklist_choice != "auto" or i.chosen_library_document_id)
     }
 
-    def item(tender_file: TenderFile, kind: str, text: str, page: int, snippet: str, **extra) -> ExtractedItem:
+    def item(tender_file: TenderFile, kind: str, text: str, page: int, snippet: str, *, source: str | None = None,
+             hit: object = None, **extra) -> ExtractedItem:
+        if hit is not None and id(hit) in found.review:
+            extra["needs_review"] = True
         return ExtractedItem(
             company_id=tender.company_id, tender_id=tender.id, analysis_id=analysis.id, kind=kind, text=text,
-            origin_text=text, tender_file_id=tender_file.id, page=page, snippet=snippet, source="rule", **extra,
+            origin_text=text, tender_file_id=tender_file.id, page=page, snippet=snippet,
+            source=source or found.source, **extra,
         )
 
     new_fields: dict[str, tuple[ExtractedItem, FieldHit]] = {}
@@ -387,7 +471,10 @@ async def _extract_and_finish(
     for tender_file, hit in found.fields:
         if hit.key not in blocked_fields:
             text = field_text(hit.key, hit.value)
-            created = item(tender_file, "field", text, hit.page, hit.snippet, field_key=hit.key, value=field_value_json(hit.key, hit.value))
+            created = item(
+                tender_file, "field", text, hit.page, hit.snippet, field_key=hit.key, value=field_value_json(hit.key, hit.value),
+                source="rule" if hit.key in found.rule_fields else None, hit=hit,
+            )
             new_fields[hit.key] = (created, hit)
             new_items.append(created)
     for tender_file, req in found.requirements:
@@ -403,10 +490,10 @@ async def _extract_and_finish(
         )
     for tender_file, criterion in found.criteria:
         if ("eligibility", normalise(criterion.text)) not in blocked_texts:
-            new_items.append(item(tender_file, "eligibility", criterion.text, criterion.page, criterion.snippet))
+            new_items.append(item(tender_file, "eligibility", criterion.text, criterion.page, criterion.snippet, hit=criterion))
     for tender_file, annexure in found.annexures:
         if ("annexure", normalise(annexure.title)) not in blocked_texts:
-            new_items.append(item(tender_file, "annexure", annexure.title, annexure.page, annexure.snippet))
+            new_items.append(item(tender_file, "annexure", annexure.title, annexure.page, annexure.snippet, hit=annexure))
     session.add_all(new_items)
     await session.flush()
 
@@ -423,6 +510,8 @@ async def _extract_and_finish(
         elif previous is not None:
             filled.pop(key, None)
     tender.raw = {**(tender.raw or {}), "filled_from_documents": filled}
+    if ai_summary is not None:
+        tender.ai = {**(tender.ai or {}), "reading": ai_summary}
 
     counts = {
         "values": len(found.fields), "required_documents": len(found.requirements),
@@ -433,6 +522,8 @@ async def _extract_and_finish(
         f"Read {len(per_file)} files ({ocr_pages} pages by OCR). Found {counts['values']} values, "
         f"{counts['required_documents']} required documents, {counts['eligibility']} eligibility criteria, "
         f"{counts['annexures']} annexures."
+        + (" Read with AI." if found.source == "ai" else "")
+        + (f" {ai_note}" if ai_note else "")
     )
     if tender.status == "documents_received":
         previous_status = await tenders.change_status(session, tender, "analysed")

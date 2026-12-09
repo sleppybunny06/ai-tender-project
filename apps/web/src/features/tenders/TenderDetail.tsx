@@ -1,19 +1,31 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { ClosingBadge, StatusBadge } from "@/components/badges";
-import { BackLink, PageBody, PageHeader } from "@/components/page";
-import { Card, ErrorPanel, Eyebrow, Notice, Select, buttonClass, smallLabelClass } from "@/components/ui";
-import { TenderFilesPanel } from "@/features/files/TenderFilesPanel";
-import { ChecklistPanel } from "@/features/reading/ChecklistPanel";
-import { ReadingPanel } from "@/features/reading/ReadingPanel";
+import { ClosingBadge } from "@/components/badges";
+import { BackLink, PageBody, container } from "@/components/page";
+import { Card, CardSkeleton, ErrorPanel, Eyebrow, Loading, Notice, Select, Skeleton, buttonClass, cx } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
+import { lastTenderList } from "@/lib/lastList";
 import { PORTAL_LABELS, STATUS_LABELS } from "@/lib/labels";
 import type { Tender, TenderStatus } from "@/lib/types";
-import { GetDocuments } from "./GetDocuments";
+import { GetDocumentsControl, GetDocumentsNotice, useGetDocuments } from "./GetDocuments";
+
+// The document panels are the heaviest part of the page: their code loads on its own, after the
+// tender's details are on screen, with a skeleton in their place meanwhile.
+const TenderFilesPanel = dynamic(() => import("@/features/files/TenderFilesPanel").then((m) => m.TenderFilesPanel), {
+  loading: () => <CardSkeleton label="Loading documents" lines={4} />,
+});
+const ReadingPanel = dynamic(() => import("@/features/reading/ReadingPanel").then((m) => m.ReadingPanel), {
+  loading: () => <CardSkeleton label="Loading the reading panel" lines={5} />,
+});
+const AiInsights = dynamic(() => import("@/features/ai/AiInsights").then((m) => m.AiInsights));
+const ChecklistPanel = dynamic(() => import("@/features/reading/ChecklistPanel").then((m) => m.ChecklistPanel), {
+  loading: () => <CardSkeleton label="Loading the checklist" lines={4} />,
+});
 
 const text = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? DASH : String(v));
 const days = (v: number | null) => (v === null ? DASH : `${v} days`);
@@ -61,12 +73,22 @@ function facts(t: Tender): [string, string][] {
   ];
 }
 
-const back = <BackLink href="/tenders">Tenders</BackLink>;
+/** Back to the list the visitor came from, with its filters; the plain list when opened directly. */
+function Back() {
+  const href = useSyncExternalStore(
+    () => () => {},
+    lastTenderList,
+    () => "/tenders",
+  );
+  return <BackLink href={href}>Tenders</BackLink>;
+}
+const back = <Back />;
 
 export function TenderDetail({ id }: { id: string }) {
   const { data: t, error, mutate } = useSWR<Tender, ApiError>(`tenders/${encodeURIComponent(id)}`, fetcher);
   const { mutate: mutateKey } = useSWRConfig();
   const [saveError, setSaveError] = useState<string | null>(null);
+  const docs = useGetDocuments(t);
 
   if (error?.status === 404) {
     return (
@@ -88,8 +110,21 @@ export function TenderDetail({ id }: { id: string }) {
     );
   if (!t)
     return (
-      <PageBody>
-        <p className="text-[13.5px] text-ink-2">Loading tender…</p>
+      <PageBody className="pt-8">
+        <Loading label="Loading tender" className="space-y-6">
+          <Skeleton className="h-3.5 w-20" />
+          <Skeleton className="h-8 w-3/4" />
+          <div className="flex gap-2">
+            <Skeleton className="h-6 w-24 rounded-full" />
+            <Skeleton className="h-6 w-32 rounded-full" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-24 rounded-2xl" />
+            ))}
+          </div>
+          <Skeleton className="h-80 rounded-2xl" />
+        </Loading>
       </PageBody>
     );
 
@@ -111,22 +146,23 @@ export function TenderDetail({ id }: { id: string }) {
 
   return (
     <>
-      <PageHeader
-        size="md"
-        back={back}
-        eyebrow={PORTAL_LABELS[t.portal]}
-        title={t.title}
-        actions={
-          <>
-            <GetDocuments tender={t} />
-            {portalLinks(t).map(({ href, label }) => (
-              <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
-                {label}
-              </a>
-            ))}
-            <label>
-              <span className={smallLabelClass}>Status</span>
-              <Select aria-label="Status" value={t.status} onChange={(e) => changeStatus(e.target.value as TenderStatus)}>
+      {/* Detail header: full-width title, then one row with facts on the left and actions on the
+          right, then a slim status strip only while documents are being collected. */}
+      <section className={cx(container, "space-y-5 pb-2 pt-8 sm:pt-10")}>
+        {back}
+        <div className="space-y-2">
+          <Eyebrow>{PORTAL_LABELS[t.portal]}</Eyebrow>
+          <h1 className="max-w-[920px] break-words text-[1.5rem] font-medium leading-tight tracking-[-0.03em] text-ink sm:text-title-sm">{t.title}</h1>
+        </div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <ClosingBadge closingAt={t.closing_at} />
+            {t.reference_no && <span className="text-[13px] text-ink-2">{t.reference_no}</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-2">
+              <span className="text-[13px] text-ink-2">Status</span>
+              <Select aria-label="Status" className="w-auto" value={t.status} onChange={(e) => changeStatus(e.target.value as TenderStatus)}>
                 {Object.entries(STATUS_LABELS).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
@@ -134,20 +170,22 @@ export function TenderDetail({ id }: { id: string }) {
                 ))}
               </Select>
             </label>
-          </>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <StatusBadge status={t.status} />
-          <ClosingBadge closingAt={t.closing_at} />
+            {portalLinks(t).map(({ href, label }) => (
+              <a key={href} href={href} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
+                {label}
+              </a>
+            ))}
+            <GetDocumentsControl docs={docs} />
+          </div>
         </div>
-      </PageHeader>
+        <GetDocumentsNotice docs={docs} />
+      </section>
 
       <PageBody>
         {saveError && <ErrorPanel message={saveError} />}
         {t.documents_changed && <Notice>New documents were published for this tender (corrigendum).</Notice>}
 
-        <div className="grid grid-cols-1 divide-y divide-line rounded-xl border border-line bg-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="grid grid-cols-1 divide-y divide-line rounded-2xl border border-line bg-surface shadow-raised sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           {keyFigures.map(([label, value]) => (
             <div key={label} className="px-6 py-5">
               <Eyebrow>{label}</Eyebrow>
@@ -179,6 +217,7 @@ export function TenderDetail({ id }: { id: string }) {
           />
         </div>
 
+        <AiInsights tender={t} onChanged={() => mutate()} />
         <ReadingPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
         <ChecklistPanel tenderId={t.id} />
       </PageBody>

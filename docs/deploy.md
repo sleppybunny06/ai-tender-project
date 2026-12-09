@@ -31,7 +31,10 @@ The backend is a Docker image built from `apps/api/Dockerfile`.
    | Name | Value |
    | --- | --- |
    | `DATABASE_URL` | Postgres URL, `postgresql+psycopg://...` (see "Database") |
-   | `JWT_SECRET` | long random string |
+   | `ENVIRONMENT` | `production` (refuses to start with a `JWT_SECRET` under 32 characters; hides `/docs`) |
+   | `JWT_SECRET` | long random string, at least 32 characters |
+   | `PROXY_TOKEN` | long random string, the same value as on the Worker (see "Security and abuse protection") |
+   | `TRUSTED_PROXY_HOPS` | `1` (see "Security and abuse protection") |
    | `CRON_TOKEN` | long random string, also stored as a GitHub secret |
    | `RUNNER_TOKEN` | long random string, given to the local runner |
    | `DIAG_TOKEN` | long random string, used for `/diag/portals` |
@@ -220,13 +223,15 @@ service `tender-api` builds from `main` (auto-deploy on push).
 
 ## Reading documents
 
-The backend reads each tender's documents itself, with open-source tools only. There is no AI
-model, no API key and nothing to run on anyone's PC.
+The backend reads each tender's documents itself: open-source converters and OCR, rules, and,
+when `ANTHROPIC_API_KEY` is set, Claude (see [AI features](#ai-features-claude)). Without the key
+everything below still works on the rules alone.
 
 - **How it works.** PDFs are read with PyMuPDF; Excel BOQs with openpyxl (`.xlsx`) and xlrd
   (`.xls`); Word with python-docx. Pages without usable text (scans, or Hindi typed in an old
-  non-Unicode font such as Kruti Dev, which comes out as junk) go to **Tesseract** OCR, English and
-  Hindi. Rules then find the values, the required documents, the eligibility criteria and the
+  non-Unicode font such as Kruti Dev, which comes out as junk) go to OCR: **RapidOCR** (PaddleOCR
+  models in ONNX, Apache-2.0, ~15 MB, better on tables, stamps and faint scans) and **Tesseract**
+  (English and Hindi) for any page RapidOCR is unsure of. Rules then find the values, the required documents, the eligibility criteria and the
   annexures, each with its page and a quote.
 - **When.** Reading starts by itself once every document the portal listed has been uploaded (or on
   the first upload when the portal listed none). **Read documents** / **Read again** on the tender
@@ -253,7 +258,10 @@ model, no API key and nothing to run on anyone's PC.
   `texts/<first two hex chars>/<sha256>.json.gz`, keyed by the file's hash: a file attached to two
   tenders is read once, and **Read again** costs almost nothing. It is a few percent of the size
   of the documents and is not counted by the storage meter.
-- **Optional settings** (defaults are right for Render free):
+- **RapidOCR needs about 1 GB of RAM.** A page peaks around 380 MB in its own child process on top
+  of the app, which is too much for Render's 512 MB instances (Free and Starter). There, set
+  `OCR_ENGINE=tesseract`; use `rapid` (the default) locally, on the runner PC, or on a 1 GB+ host.
+- **Optional settings:**
 
   | Name | Default | What it does |
   | --- | --- | --- |
@@ -261,8 +269,73 @@ model, no API key and nothing to run on anyone's PC.
   | `OCR_DPI` | `200` | Resolution scanned pages are drawn at |
   | `OCR_MAX_PAGES_PER_FILE` | `60` | Scanned pages read per file |
   | `OCR_TIMEOUT_SECONDS` | `180` | A page taking longer is skipped |
+  | `OCR_ENGINE` | `rapid` | `rapid` (RapidOCR, Tesseract fallback) or `tesseract` (512 MB hosts) |
+  | `RAPID_OCR_MAX_SIDE` | `1024` | Page images are scaled to this many pixels for RapidOCR; higher reads small print better and uses more memory |
+  | `RAPID_OCR_MIN_CONFIDENCE` | `0.75` | Below this, the page is read again by Tesseract |
 
   Migration `0004` (the reading tables) runs on the next start.
+
+## AI features (Claude)
+
+Set `ANTHROPIC_API_KEY` on the backend (from console.anthropic.com) to switch these on. Without it
+the app works as before and the AI buttons are hidden.
+
+- **AI reading.** After OCR, Claude reads all of a tender's documents together and extracts the
+  values, eligibility criteria, required documents and annexures, plus a summary and the risks a
+  bidder could miss. Every item cites a file and page and quotes the source; an item whose quote
+  isn't on that page is marked "check". The rules still run: they fill any value Claude missed and
+  are the whole reading if the API call fails. Items show an **AI** badge.
+- **Should we bid?** On the tender page, Claude compares the eligibility criteria and required
+  documents with the company profile and document library: verdict, fit score, gaps with fixes,
+  missing documents, questions for the pre-bid meeting. Saved on the tender.
+- **Best match.** New tenders from a crawl are scored 0-100 against the watch list and profile (an
+  `ai_rank` job); the tender list can sort by **Best match (AI)**.
+- **Ask AI.** A chat panel on every page. It looks things up with tools over the company's own data
+  (tender search, tender details, full-text search of the documents, single pages, the profile and
+  library, bid assessment) and cites file and page. It knows the tender open on screen.
+
+Bank account numbers and PAN are never sent. Tender text and the profile are sent to Anthropic's API.
+
+| Name | Default | What it does |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | empty | Turns AI on |
+| `AI_MODEL` | `claude-opus-5-5` | Model for every AI feature |
+| `AI_EFFORT` | `high` | Reasoning effort for reading and assessment |
+| `AI_CHAT_EFFORT` | `medium` | Reasoning effort for chat (lower answers faster) |
+| `AI_MAX_DOCUMENT_CHARS` | `600000` | Text sent per reading (~150k tokens); longer tenders are cut and say so |
+
+Cost: the model is priced per token ($4 / $20 per million input / output tokens for Opus 5.5).
+A typical 30-page tender reading is roughly 25-40k input tokens. Ranking runs at low effort in
+batches of 40 tenders. Migration `0005` adds `tenders.ai`.
+
+## Security and abuse protection
+
+The backend enforces, per process and in memory (one free Render instance; counts reset on restart):
+
+- **Rate limit per client:** `RATE_LIMIT_PER_MINUTE` (default 300) overall and
+  `AUTH_RATE_LIMIT_PER_MINUTE` (default 20) on `/auth/*`; `/health` is exempt. Over the limit:
+  429 `{"detail": ...}` with `Retry-After`. Failed logins are also limited per email (5/min) and per IP (20/min).
+- **Body size:** `MAX_BODY_BYTES` (default 1048576, 1 MB) per request; multipart uploads get
+  `MAX_UPLOAD_BYTES` plus 1 MB. Larger bodies get 413, before reading when `Content-Length` says so.
+- **Headers:** `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
+  on `/auth/*`, HSTS over https. `/docs`, `/redoc` and `/openapi.json` are off unless
+  `ENVIRONMENT=development` (the default) or `ENABLE_DOCS=true`.
+- **Startup check:** with `ENVIRONMENT=production` the app won't start if `JWT_SECRET` is shorter than 32 characters.
+
+**Which IP counts as the client.** The web app's Worker sends the visitor's IP in `X-Client-IP`
+with `X-Proxy-Token`; the backend trusts it only if the token matches `PROXY_TOKEN`. Set the same
+random `PROXY_TOKEN` on Render and as a Worker secret. Without it, every web visitor shares the
+Worker's limits. Other callers (the Chrome extension, the GitHub cron) are identified by
+`X-Forwarded-For`: with `TRUSTED_PROXY_HOPS=N` the backend takes the Nth entry from the right, the one
+Render's proxy appended (entries further left are whatever the client sent, so never trust those).
+With `0` (the default, for local dev) it uses the socket address, which uvicorn's `--proxy-headers`
+sets from the spoofable leftmost entry, so set `TRUSTED_PROXY_HOPS` on Render. `1` assumes Render
+adds one entry; if rate-limit keys look like Render/Cloudflare addresses rather than visitors, adjust it.
+
+**The honest limit.** None of this stops a volumetric DDoS: a flood still reaches and saturates one
+free instance before the app can refuse it. For that, put Cloudflare in front of the backend: serve it
+from a domain on Cloudflare with proxied DNS (orange cloud) and add a WAF rate-limiting rule, so
+floods are dropped at Cloudflare's edge.
 
 ## Third-party licences
 
@@ -270,6 +343,10 @@ model, no API key and nothing to run on anyone's PC.
 | --- | --- | --- |
 | PyMuPDF (MuPDF) | AGPL-3.0 | Used by the backend to read PDFs. The AGPL asks that users of a network service can get its source; the client receives the full source of this app, which satisfies it. A commercial MuPDF licence is the alternative if the source is ever not to be shared. |
 | Tesseract OCR and its English/Hindi data | Apache-2.0 | Installed in the backend image from Debian. |
+| RapidOCR (rapidocr-onnxruntime) and its PaddleOCR models | Apache-2.0 | Scanned pages; models ship in the wheel. |
+| ONNX Runtime | MIT | Runs the RapidOCR models. |
+| OpenCV (headless) | Apache-2.0 | Image handling for RapidOCR. |
+| Anthropic Python SDK | MIT | Claude API client (AI features). |
 | openpyxl | MIT | Excel `.xlsx` |
 | xlrd | BSD | Excel `.xls` |
 | python-docx | MIT | Word `.docx` |
@@ -295,7 +372,7 @@ commercial use.
    Cloudflare dashboard if you want one.
 3. Point it at the backend. This value is server-side only and never reaches the browser.
    Put it in a small JSON file, e.g. `secrets.json` containing
-   `{ "BACKEND_URL": "https://tender-api-xxxx.onrender.com" }`, then:
+   `{ "BACKEND_URL": "https://tender-api-xxxx.onrender.com", "PROXY_TOKEN": "<same as on Render>" }`, then:
    ```powershell
    npx wrangler secret bulk secrets.json
    ```

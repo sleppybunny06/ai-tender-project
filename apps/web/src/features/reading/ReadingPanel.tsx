@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, TableShell, smallLabelClass, tableClass } from "@/components/ui";
+import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, TableShell, smallLabelClass, tableClass, LinesSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { DASH, formatInr, formatIst } from "@/lib/format";
 import type { Analysis, AnalysisStatus, ExtractedItem, FileReading, Portal, Reading } from "@/lib/types";
@@ -115,7 +115,7 @@ export function ReadingPanel({
     <Card className="space-y-6 sm:p-7">
       <Eyebrow as="h2">Reading the documents</Eyebrow>
       {!data ? (
-        <p className="text-[13.5px] text-ink-2">Loading…</p>
+        <LinesSkeleton label="Loading what was read" lines={5} />
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -390,6 +390,7 @@ function ItemList({
                     <p className="break-words text-[14px] leading-snug text-ink">{item.text}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       {item.source === "user" && <Badge tone="grey">Added by you</Badge>}
+                      {item.source === "ai" && <Badge tone="blue">AI</Badge>}
                       {item.user_edited && item.source !== "user" && <Badge tone="grey">Edited</Badge>}
                       <SourceButton file={item.file} page={item.page} snippet={item.snippet} />
                     </div>

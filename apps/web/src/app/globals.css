@@ -1,36 +1,48 @@
 @import "tailwindcss";
 
 /*
- * Design system: a quiet monochrome palette, Inter throughout, big tight-tracked headings, and
- * hairline borders instead of shadows. Inter is self-hosted (@fontsource-variable/inter, imported
- * in app/layout.tsx), so builds need no network and pages make no third-party font request.
- * Light theme only for now.
+ * Design system "Registry": cool paper surfaces, navy ink for text and primary actions, one marigold
+ * signal for deadlines. Public Sans (self-hosted, @fontsource-variable/public-sans) throughout, with
+ * tabular figures for money and dates. Hairline borders, soft depth only on raised surfaces.
  */
 @theme {
-  --font-sans: "Inter Variable", "Inter Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans",
+  --font-sans: "Public Sans Variable", "Public Sans Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans",
     "Noto Sans Devanagari", sans-serif;
 
   /* Surfaces */
-  --color-canvas: #fafafa;
+  --color-canvas: #e9eef6;
   --color-surface: #ffffff;
-  --color-subtle: #f9fafb;
-  --color-muted: #f3f4f6;
+  --color-subtle: #f5f7fb;
+  --color-muted: #e8edf4;
 
   /* Lines */
-  --color-line: #e5e7eb;
-  --color-line-soft: #f3f4f6;
-  --color-line-strong: #d1d5db;
+  --color-line: #d9e0ea;
+  --color-line-soft: #e9edf3;
+  --color-line-strong: #c2cbd8;
 
-  /* Text */
-  --color-ink: #111111;
-  --color-ink-2: #6b7280;
-  --color-ink-3: #9ca3af;
+  /* Text: navy ink, not grey-black */
+  --color-ink: #0e1a33;
+  --color-ink-2: #56607a;
+  --color-ink-3: #8b93a7;
 
-  /* Signals, used sparingly: status dots, alerts */
-  --color-accent: #6366f1;
-  --color-ok: #16a34a;
-  --color-warn: #d97706;
-  --color-bad: #dc2626;
+  /* Brand + signals */
+  --color-navy: #0e1a33;
+  --color-navy-2: #1a2847;
+  --color-accent: #2f5bd3;
+  --color-accent-soft: #e8eefc;
+  --color-marigold: #e19a0b;
+  --color-marigold-soft: #fdf3dc;
+  --color-ok: #1b8a5a;
+  --color-ok-soft: #ebf7f0;
+  --color-ok-line: #c3e5d1;
+  --color-ok-ink: #12663f;
+  --color-bad-soft: #fdf0ef;
+  --color-bad-line: #f3c9c5;
+  --color-warn: #c77c02;
+  --color-bad: #c9372c;
+
+  --shadow-raised: 0 1px 2px rgba(14, 26, 51, 0.05), 0 6px 20px -8px rgba(14, 26, 51, 0.12);
+  --shadow-float: 0 2px 6px rgba(14, 26, 51, 0.06), 0 24px 48px -16px rgba(14, 26, 51, 0.22);
 
   /* Type scale */
   --text-display: 3.2rem;
@@ -53,52 +65,54 @@
   --text-eyebrow--letter-spacing: 0.09em;
   --text-eyebrow--font-weight: 500;
 
-  --animate-node: node-pulse 5s ease-in-out infinite;
-  --animate-halo: halo-breathe 7s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+  --animate-rise: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 
-  @keyframes node-pulse {
-    0%,
-    100% {
-      opacity: 0.45;
+  @keyframes shimmer {
+    0% {
+      background-position: 100% 0;
     }
-    50% {
-      opacity: 1;
+    100% {
+      background-position: -100% 0;
     }
   }
-  @keyframes halo-breathe {
-    0%,
-    100% {
-      transform: scale(0.92);
-      opacity: 0.5;
-    }
-    50% {
-      transform: scale(1.08);
-      opacity: 1;
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
     }
   }
 }
 
-/* Metric-matched fallback so text doesn't jump when Inter arrives. */
+/* Metric-matched fallback so text doesn't jump when Public Sans arrives. */
 @font-face {
-  font-family: "Inter Fallback";
+  font-family: "Public Sans Fallback";
   src: local("Arial");
-  ascent-override: 90.2%;
-  descent-override: 22.48%;
+  ascent-override: 95%;
+  descent-override: 22.5%;
   line-gap-override: 0%;
-  size-adjust: 107.4%;
+  size-adjust: 100.5%;
 }
 
 @layer base {
   html {
+    /* Room for the scrollbar is always kept, so pages don't shift sideways when one gets taller. */
+    scrollbar-gutter: stable;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
 
   body {
-    background: var(--color-canvas);
+    /* A cool tinted wash instead of flat white: blue light from the top, a warm hint low on the left. */
+    background:
+      radial-gradient(70rem 40rem at 85% -10%, rgba(47, 91, 211, 0.13), transparent 70%),
+      radial-gradient(50rem 36rem at -10% 110%, rgba(225, 154, 11, 0.08), transparent 70%),
+      linear-gradient(180deg, #edf1f8 0%, var(--color-canvas) 100%);
+    background-attachment: fixed;
     color: var(--color-ink);
     font-family: var(--font-sans);
+    font-feature-settings: "tnum" 0;
   }
 
   ::selection {
@@ -106,8 +120,16 @@
     color: #fff;
   }
 
+  /* Tailwind v4 leaves buttons with the default arrow; anything clickable gets the hand. */
+  :where(button, [role="button"], [role="tab"], summary, select, label[for], input[type="checkbox"], input[type="radio"], input[type="file"]):not(:disabled) {
+    cursor: pointer;
+  }
+  :where(button, select, input):disabled {
+    cursor: not-allowed;
+  }
+
   :where(a, button, [role="tab"], summary):focus-visible {
-    outline: 2px solid var(--color-ink);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
 }
@@ -121,6 +143,93 @@
     background-repeat: no-repeat;
     background-size: 1rem;
   }
+  /*
+   * Dropdowns: one look everywhere. Where the browser supports customizable <select> (Chrome, Edge,
+   * Safari 27) and the visitor uses a mouse, the open list is styled to match too; phones keep their
+   * native picker, and other browsers keep the plain dropdown with our chevron.
+   */
+  @supports (appearance: base-select) {
+    @media (pointer: fine) {
+      select.select-chevron,
+      select.select-chevron::picker(select) {
+        appearance: base-select;
+      }
+      select.select-chevron {
+        display: flex;
+        align-items: center;
+        background-image: none;
+        min-width: 9rem;
+      }
+      select.select-chevron::picker-icon {
+        content: "";
+        width: 1rem;
+        height: 1rem;
+        margin-inline-start: auto;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2356607a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E") center / 1rem no-repeat;
+        transition: transform 0.2s ease;
+      }
+      select.select-chevron:open::picker-icon {
+        transform: rotate(180deg);
+      }
+      select.select-chevron::picker(select) {
+        margin-block: 6px;
+        min-width: anchor-size(width);
+        padding: 4px;
+        border: 1px solid var(--color-line);
+        border-radius: 12px;
+        background: var(--color-surface);
+        color: var(--color-ink);
+        box-shadow: var(--shadow-float);
+        transition: opacity 0.15s ease-out, translate 0.15s ease-out, display 0.15s, overlay 0.15s;
+        transition-behavior: allow-discrete;
+        opacity: 0;
+        translate: 0 -4px;
+      }
+      select.select-chevron:open::picker(select) {
+        opacity: 1;
+        translate: 0 0;
+      }
+      @starting-style {
+        select.select-chevron:open::picker(select) {
+          opacity: 0;
+          translate: 0 -4px;
+        }
+      }
+      select.select-chevron option {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 2.25rem;
+        padding: 0 0.75rem;
+        border-radius: 8px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      select.select-chevron option:hover,
+      select.select-chevron option:focus-visible {
+        background: var(--color-muted);
+        outline: none;
+      }
+      select.select-chevron option:checked {
+        font-weight: 600;
+        background: var(--color-accent-soft);
+        color: var(--color-accent);
+      }
+      select.select-chevron option::checkmark {
+        order: 1;
+        margin-inline-start: auto;
+        color: var(--color-accent);
+      }
+    }
+  }
+
+}
+
+/* Placeholder block while data loads: a soft sweep across a muted bar. */
+@utility skeleton {
+  border-radius: 0.375rem;
+  background: linear-gradient(90deg, var(--color-muted) 25%, #f7f8fb 50%, var(--color-muted) 75%) 0 0 / 200% 100%;
+  animation: var(--animate-shimmer);
 }
 
 /* Horizontal strips (nav on phones, status tabs) scroll by swipe without a visible bar. */
@@ -131,7 +240,64 @@
   }
 }
 
+/*
+ * Page transitions (React <ViewTransition> in app/(app)/template.tsx). The old page fades out quickly,
+ * the new one fades in while rising a few pixels: one calm motion, never a hard cut. The sidebar and
+ * top bar are named and excluded, so the frame around the content never moves. Browsers without the
+ * View Transitions API simply switch pages as before.
+ */
+::view-transition-old(.page-out) {
+  animation: vt-fade 120ms ease-in both reverse;
+}
+::view-transition-new(.page-in) {
+  animation:
+    vt-fade 220ms ease-out 60ms both,
+    vt-rise 320ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+::view-transition-group(app-sidebar),
+::view-transition-group(app-topbar),
+::view-transition-group(app-mobilebar) {
+  animation: none;
+}
+/* The rest of the page (the canvas) shouldn't cross-fade on its own. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+@keyframes vt-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes vt-rise {
+  from {
+    translate: 0 10px;
+  }
+}
+
+/* FAQ accordion: answers open and close by animating height where the browser supports it
+   (::details-content with interpolate-size); elsewhere they simply toggle. */
+.faq {
+  interpolate-size: allow-keywords;
+}
+.faq::details-content {
+  block-size: 0;
+  overflow: hidden;
+  transition:
+    block-size 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+    content-visibility 0.3s;
+  transition-behavior: allow-discrete;
+}
+.faq[open]::details-content {
+  block-size: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
   *,
   *::before,
   *::after {

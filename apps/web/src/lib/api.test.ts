@@ -109,16 +109,16 @@ describe("apiSend", () => {
 describe("safeNext", () => {
   it("allows only same-site paths", () => {
     expect(safeNext("/tenders?q=1")).toBe("/tenders?q=1");
-    expect(safeNext("//evil.com")).toBe("/tenders");
-    expect(safeNext("https://evil.com")).toBe("/tenders");
-    expect(safeNext(undefined)).toBe("/tenders");
-    expect(safeNext("/login")).toBe("/tenders");
+    expect(safeNext("//evil.com")).toBe("/dashboard");
+    expect(safeNext("https://evil.com")).toBe("/dashboard");
+    expect(safeNext(undefined)).toBe("/dashboard");
+    expect(safeNext("/login")).toBe("/dashboard");
   });
 
   it("rejects backslash and control-character tricks browsers turn into another host", () => {
-    expect(safeNext("/\\evil.com")).toBe("/tenders");
-    expect(safeNext("/\t/evil.com")).toBe("/tenders");
-    expect(safeNext("/\\/evil.com")).toBe("/tenders");
+    expect(safeNext("/\\evil.com")).toBe("/dashboard");
+    expect(safeNext("/\t/evil.com")).toBe("/dashboard");
+    expect(safeNext("/\\/evil.com")).toBe("/dashboard");
     expect(safeNext("/tenders/abc?status=new")).toBe("/tenders/abc?status=new");
   });
 });

@@ -45,7 +45,10 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env.PROXY_TOKEN;
+});
 
 describe("backendUrl", () => {
   it("joins the base URL and path", () => {
@@ -107,13 +110,23 @@ describe("login", () => {
     expect(await res.json()).toEqual({ detail: UNREACHABLE });
   });
 
-  it("login forwards the visitor's IP so the backend rate-limits per person, not per Worker", async () => {
+  it("login sends the visitor's IP with the proxy token so the backend rate-limits per person, not per Worker", async () => {
+    process.env.PROXY_TOKEN = "p-secret";
     replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
     await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "cf-connecting-ip": "203.0.113.7" }, body: "{}" }));
-    expect(new Headers(calls[0].init.headers).get("x-forwarded-for")).toBe("203.0.113.7");
+    let sent = new Headers(calls[0].init.headers);
+    expect(sent.get("x-client-ip")).toBe("203.0.113.7");
+    expect(sent.get("x-proxy-token")).toBe("p-secret");
     replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
     await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "x-forwarded-for": "198.51.100.9, 10.0.0.1" }, body: "{}" }));
-    expect(new Headers(calls[1].init.headers).get("x-forwarded-for")).toBe("198.51.100.9");
+    expect(new Headers(calls[1].init.headers).get("x-client-ip")).toBe("198.51.100.9");
+
+    delete process.env.PROXY_TOKEN; // without the token the backend wouldn't trust the IP, so neither is sent
+    replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
+    await login(req("/api/auth/login", { method: "POST", headers: { ...CSRF, "cf-connecting-ip": "203.0.113.7" }, body: "{}" }));
+    sent = new Headers(calls[2].init.headers);
+    expect(sent.get("x-client-ip")).toBeNull();
+    expect(sent.get("x-proxy-token")).toBeNull();
   });
 
   it("logs why the backend was unreachable (for Cloudflare logs), without tokens", async () => {
@@ -182,6 +195,7 @@ describe("proxy", () => {
     expect(sent.get("authorization")).toBe("Bearer A1");
     expect(sent.get("x-runner-token")).toBeNull();
     expect(sent.get("accept")).toBe("application/json");
+    expect(sent.get("x-client-ip")).toBeNull(); // no PROXY_TOKEN configured
 
     replies.push(json(201, { id: "1" }));
     const body = JSON.stringify({ kind: "keyword", value: "laptop" });
@@ -193,6 +207,42 @@ describe("proxy", () => {
     expect(calls[1].init.method).toBe("POST");
     expect(new TextDecoder().decode(calls[1].init.body as ArrayBuffer)).toBe(body);
     expect(new Headers(calls[1].init.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("proxy streams the assistant's server-sent events as they arrive", async () => {
+    let push!: (text: string) => void;
+    let close!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        push = (text) => c.enqueue(new TextEncoder().encode(text));
+        close = () => c.close();
+      },
+    });
+    replies.push(new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const res = await POST(
+      req("/api/backend/ai/chat", { method: "POST", body: "{}", cookies: session, headers: { ...CSRF, "content-type": "application/json" } }),
+      ctx("ai", "chat"),
+    );
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    const reader = res.body!.getReader();
+    push('data: {"type":"text","text":"Hi"}\n\n'); // readable before the backend finishes
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"Hi"');
+    close();
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  it("proxy passes the visitor's IP and proxy token on calls and refreshes", async () => {
+    process.env.PROXY_TOKEN = "p-secret";
+    replies.push(json(401, { detail: "invalid token" }));
+    replies.push(json(200, { access_token: "A2", refresh_token: "R2", token_type: "bearer" }));
+    replies.push(json(200, { items: [] }));
+    await GET(req("/api/backend/tenders", { cookies: session, headers: { "cf-connecting-ip": "203.0.113.7" } }), ctx("tenders"));
+    expect(calls.map((c) => c.url)).toEqual([`${BACKEND}/tenders`, `${BACKEND}/auth/refresh`, `${BACKEND}/tenders`]);
+    for (const call of calls) {
+      const sent = new Headers(call.init.headers);
+      expect(sent.get("x-client-ip")).toBe("203.0.113.7");
+      expect(sent.get("x-proxy-token")).toBe("p-secret");
+    }
   });
 
   it("proxy_refreshes_once_on_401", async () => {

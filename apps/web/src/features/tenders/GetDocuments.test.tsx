@@ -6,7 +6,19 @@ import type { ActiveTender } from "@/lib/types";
 import { tender } from "@/test/fixtures";
 import { server } from "@/test/msw";
 import { backend, renderWithSWR } from "@/test/render";
-import { GetDocuments } from "./GetDocuments";
+import type { Tender } from "@/lib/types";
+import { GetDocumentsControl, GetDocumentsNotice, useGetDocuments } from "./GetDocuments";
+
+// The page puts the control in the header and the notice under it; render both together here.
+function GetDocuments({ tender }: { tender: Tender }) {
+  const docs = useGetDocuments(tender);
+  return (
+    <>
+      <GetDocumentsControl docs={docs} />
+      <GetDocumentsNotice docs={docs} />
+    </>
+  );
+}
 
 vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
 
@@ -63,7 +75,7 @@ describe("GetDocuments", () => {
       }),
     );
     renderWithSWR(<GetDocuments tender={tender({ status: "documents_received" })} />);
-    await userEvent.click(await button("Stop"));
+    await userEvent.click(await button("Stop collecting"));
     expect(deleted).toBe(true);
     expect(await button("Get documents")).toBeInTheDocument();
   });

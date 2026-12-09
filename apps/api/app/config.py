@@ -9,6 +9,7 @@ CrawlMode = Literal["hosted", "runner"]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    environment: Literal["development", "production"] = "development"
     database_url: str = ""
     jwt_secret: str = ""
     cron_token: str = ""
@@ -41,6 +42,24 @@ class Settings(BaseSettings):
     ocr_dpi: int = 200
     ocr_max_pages_per_file: int = 60
     ocr_timeout_seconds: int = 180
+    # "rapid": RapidOCR (PaddleOCR models in ONNX, Apache-2.0) with Tesseract as fallback for pages it
+    # reads poorly (Hindi, faint scans). "tesseract": Tesseract only, for hosts under ~700 MB of RAM.
+    ocr_engine: Literal["rapid", "tesseract"] = "rapid"
+    rapid_ocr_max_side: int = 1024  # page images are scaled to this; ~380 MB peak at 1024
+    rapid_ocr_min_confidence: float = 0.75  # below this mean score the page goes to Tesseract
+    # AI (Claude). Off when no key is set: everything still works on the rules and OCR alone.
+    anthropic_api_key: str = ""
+    ai_model: str = "claude-opus-5-5"
+    ai_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    ai_chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ai_max_document_chars: int = 600_000  # ~150k tokens of tender text per reading
+    # Abuse protection (app/middleware.py)
+    proxy_token: str = ""  # shared with the web app's Worker; lets it pass the visitor's IP in X-Client-IP
+    trusted_proxy_hops: int = 0  # proxies of ours that append to X-Forwarded-For (Render: see docs/deploy.md)
+    rate_limit_per_minute: int = 300
+    auth_rate_limit_per_minute: int = 20
+    max_body_bytes: int = 1_048_576  # non-multipart requests; uploads get max_upload_bytes plus a margin
+    enable_docs: bool | None = None  # /docs, /redoc, /openapi.json; default: on in development only
 
 
 @lru_cache

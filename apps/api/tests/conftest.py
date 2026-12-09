@@ -23,6 +23,7 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret-that-is-long-enough-123456"
 os.environ.setdefault("CRON_TOKEN", "test-cron-token")
 os.environ.setdefault("RUNNER_TOKEN", "test-runner-token")
 os.environ.setdefault("DIAG_TOKEN", "test-diag-token")
+os.environ["ANTHROPIC_API_KEY"] = ""  # tests never call Claude; AI tests fake the client
 
 
 def _alembic(*args: str) -> None:

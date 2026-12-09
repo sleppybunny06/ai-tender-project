@@ -1,0 +1,81 @@
+import json
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.activity import log_activity
+from app.ai.assist import assess_tender, rank_new_tenders
+from app.ai.chat import ChatIn, chat_events
+from app.ai.client import AI_OFF, AiError, ai_enabled
+from app.auth.deps import CurrentUser, SessionDep
+from app.config import get_settings
+from app.files.store import FileStore, get_file_store
+from app.reading.queries import tender_or_404
+
+router = APIRouter(prefix="/ai", tags=["ai"])
+
+
+class AiStatusOut(BaseModel):
+    enabled: bool
+    model: str | None
+    ocr_engine: str
+
+
+def _require_ai() -> None:
+    if not ai_enabled():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, AI_OFF)
+
+
+@router.get("/status", response_model=AiStatusOut)
+async def ai_status(user: CurrentUser) -> AiStatusOut:
+    s = get_settings()
+    return AiStatusOut(enabled=ai_enabled(), model=s.ai_model if ai_enabled() else None, ocr_engine=s.ocr_engine)
+
+
+@router.post("/chat")
+async def chat(
+    body: ChatIn, user: CurrentUser, session: SessionDep, store: Annotated[FileStore, Depends(get_file_store)]
+) -> StreamingResponse:
+    _require_ai()
+
+    async def events():
+        async for event in chat_events(session, store, user, body):
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/tenders/{tender_id}/assessment")
+async def get_assessment(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> dict:
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    return {"assessment": (tender.ai or {}).get("assessment"), "reading": (tender.ai or {}).get("reading")}
+
+
+@router.post("/tenders/{tender_id}/assessment")
+async def run_assessment(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> dict:
+    _require_ai()
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    try:
+        result = await assess_tender(session, tender)
+    except AiError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    await log_activity(
+        session, company_id=user.company_id, user_id=user.id, action="tender.assessed", entity_type="tender",
+        entity_id=tender.id, details={"verdict": result["verdict"], "fit_score": result["fit_score"]},
+    )
+    await session.commit()
+    return {"assessment": result, "reading": (tender.ai or {}).get("reading")}
+
+
+@router.post("/rank")
+async def rank(user: CurrentUser, session: SessionDep) -> dict:
+    """Score new tenders that have no relevance yet, now."""
+    _require_ai()
+    try:
+        scored = await rank_new_tenders(session, user.company_id)
+    except AiError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    return {"scored": scored}

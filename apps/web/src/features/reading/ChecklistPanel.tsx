@@ -2,7 +2,7 @@
 
 import { type FormEvent, useId, useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, Select } from "@/components/ui";
+import { Badge, Button, Card, ErrorPanel, Eyebrow, Input, Select, LinesSkeleton } from "@/components/ui";
 import { type ApiError, apiGet, apiSend, fetcher } from "@/lib/api";
 import { startDownload } from "@/lib/download";
 import { formatDate } from "@/lib/format";
@@ -116,7 +116,7 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
       </div>
 
       {!data ? (
-        <p className="text-[13.5px] text-ink-2">Loading…</p>
+        <LinesSkeleton label="Loading the checklist" lines={4} />
       ) : data.entries.length === 0 ? (
         <p className="text-[13.5px] text-ink-2">No required documents found yet. Read the documents, or add one.</p>
       ) : (
