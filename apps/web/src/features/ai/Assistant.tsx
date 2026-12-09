@@ -59,7 +59,8 @@ export function Assistant() {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages, working]);
 
-  if (!status?.enabled) return null;
+  if (!status) return null;
+  const off = !status.enabled;
 
   async function ask(question: string) {
     const text = question.trim();
@@ -136,7 +137,13 @@ export function Assistant() {
           </header>
 
           <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4" aria-live="polite">
-            {messages.length === 0 && (
+            {off && (
+              <p className="rounded-xl bg-subtle px-3.5 py-3 text-[13px] leading-relaxed text-ink-2">
+                AI is not switched on for this server. Whoever runs it sets <code>ANTHROPIC_API_KEY</code> in the
+                backend&apos;s environment (<code>apps/api/.env</code> locally) and restarts it.
+              </p>
+            )}
+            {!off && messages.length === 0 && (
               <div className="space-y-2">
                 <p className="text-[13px] text-ink-2">Answers cite the document and page. Try:</p>
                 {suggestions.map((s) => (
@@ -175,7 +182,8 @@ export function Assistant() {
               rows={2}
               value={input}
               maxLength={8000}
-              placeholder={tenderId ? "Ask about this tender…" : "Ask about your tenders…"}
+              placeholder={off ? "AI is off" : tenderId ? "Ask about this tender…" : "Ask about your tenders…"}
+              disabled={off}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -185,7 +193,7 @@ export function Assistant() {
               }}
               className="min-h-0 flex-1 resize-none"
             />
-            <Button type="submit" disabled={!input.trim() || !!working}>
+            <Button type="submit" disabled={off || !input.trim() || !!working}>
               Send
             </Button>
           </form>
