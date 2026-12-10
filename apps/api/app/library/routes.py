@@ -37,6 +37,9 @@ STARTER_DOC_TYPES = [
     "ESI registration",
     "Labour licence",
     "No-blacklisting declaration",
+    "Letterhead",
+    "Signature",
+    "Company seal",
     "Other",
 ]
 EXPIRES_SOON_DAYS = 30

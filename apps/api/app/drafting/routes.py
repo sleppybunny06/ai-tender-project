@@ -1,0 +1,451 @@
+"""Bid documents: the letters, declarations and forms a bid needs, drafted from the company profile and the tender.
+
+For a tender the app offers the templates its annexures and required documents call for (plus those almost every
+tender needs) and the tender's own forms (annexures found when its documents were read). "Prepare all" drafts them
+all at once; each draft can be edited, marked final and downloaded as PDF (letterhead, signature and seal included
+when the library has them) or Word. The bid pack is one ZIP of every draft as PDF and every document the checklist
+matched from the library, ready to upload to the portal.
+"""
+
+import io
+import posixpath
+import re
+import uuid
+import zipfile
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.activity import log_activity
+from app.ai.client import AiError, ai_enabled
+from app.auth.deps import CurrentUser, SessionDep
+from app.company.routes import _get_or_create
+from app.drafting.ai_draft import fill_form_with_ai
+from app.drafting.fill import BLANK, build_context, fill_form_text, fill_template, suggest_templates
+from app.drafting.render import Images, parse, safe_filename, to_docx, to_pdf
+from app.drafting.templates import BY_KEY, TEMPLATES
+from app.files.routes import StoreDep
+from app.files.store import FileStore, FileStoreError
+from app.models import BidDocument, CompanyProfile, DocumentText, ExtractedItem, LibraryDocument, StoredFile, Tender, TenderFile
+from app.reading.checklist import build_checklist
+from app.reading.queries import live_items, tender_or_404
+from app.reading.texts import load_pages
+
+router = APIRouter(tags=["drafting"])
+
+IMAGE_TYPES = {"letterhead": "Letterhead", "signature": "Signature", "seal": "Company seal"}
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
+FORM_MAX_PAGES = 3
+FORM_MAX_CHARS = 12_000
+
+
+class TemplateOut(BaseModel):
+    key: str
+    title: str
+    category: str
+    description: str
+
+
+class BidDocumentOut(BaseModel):
+    id: uuid.UUID
+    tender_id: uuid.UUID | None
+    template_key: str | None
+    source: str
+    title: str
+    body: str
+    missing: list[str]
+    blanks: int
+    status: str
+    extracted_item_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SuggestionOut(BaseModel):
+    template_key: str
+    title: str
+    category: str
+    reason: str
+    drafted: bool
+
+
+class FormOut(BaseModel):
+    extracted_item_id: uuid.UUID
+    title: str
+    page: int | None
+    filename: str | None
+    drafted: bool
+
+
+class BidDocumentsOut(BaseModel):
+    drafts: list[BidDocumentOut]
+    suggestions: list[SuggestionOut]
+    forms: list[FormOut]
+    images: dict[str, bool]
+    ai: bool
+
+
+class CreateIn(BaseModel):
+    template_key: str | None = None
+    extracted_item_id: uuid.UUID | None = None
+
+
+class PatchIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    body: str | None = Field(default=None, max_length=200_000)
+    status: Literal["draft", "final"] | None = None
+
+
+def _out(doc: BidDocument) -> BidDocumentOut:
+    return BidDocumentOut(
+        id=doc.id, tender_id=doc.tender_id, template_key=doc.template_key, source=doc.source, title=doc.title, body=doc.body,
+        missing=list(doc.missing or []), blanks=doc.body.count(BLANK), status=doc.status, extracted_item_id=doc.extracted_item_id,
+        created_at=doc.created_at, updated_at=doc.updated_at,
+    )
+
+
+async def _profile(session: AsyncSession, company_id: uuid.UUID) -> CompanyProfile:
+    profile, _ = await _get_or_create(session, company_id)
+    return profile
+
+
+async def _drafts(session: AsyncSession, company_id: uuid.UUID, tender_id: uuid.UUID | None) -> list[BidDocument]:
+    where = BidDocument.tender_id == tender_id if tender_id else BidDocument.tender_id.is_(None)
+    return list(
+        await session.scalars(
+            select(BidDocument)
+            .where(BidDocument.company_id == company_id, BidDocument.removed_at.is_(None), where)
+            .order_by(BidDocument.created_at, BidDocument.title)
+        )
+    )
+
+
+async def _draft_or_404(session: AsyncSession, company_id: uuid.UUID, doc_id: uuid.UUID) -> BidDocument:
+    doc = await session.get(BidDocument, doc_id)
+    if doc is None or doc.company_id != company_id or doc.removed_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "bid document not found")
+    return doc
+
+
+async def library_images(session: AsyncSession, store: FileStore, company_id: uuid.UUID, load: bool = True) -> tuple[Images, dict[str, bool]]:
+    """The newest Letterhead, Signature and Company seal images in the library."""
+    images, present = Images(), {}
+    for attr, doc_type in IMAGE_TYPES.items():
+        row = (
+            await session.execute(
+                select(LibraryDocument, StoredFile)
+                .join(StoredFile, StoredFile.id == LibraryDocument.stored_file_id)
+                .where(LibraryDocument.company_id == company_id, LibraryDocument.removed_at.is_(None), LibraryDocument.doc_type == doc_type)
+                .order_by(LibraryDocument.created_at.desc())
+            )
+        ).all()
+        chosen = next(((d, s) for d, s in row if d.filename.lower().endswith(IMAGE_EXTENSIONS)), None)
+        present[attr] = chosen is not None
+        if chosen and load:
+            try:
+                setattr(images, attr, await store.get(chosen[1].storage_key))
+            except FileStoreError:
+                present[attr] = False
+    return images, present
+
+
+async def _tender_texts(session: AsyncSession, tender: Tender) -> tuple[list[ExtractedItem], list[str]]:
+    items = await live_items(session, tender, ExtractedItem.kind.in_(("annexure", "required_document", "eligibility")))
+    return [i for i in items if i.kind == "annexure"], [i.text for i in items] + list(tender.expected_documents or [])
+
+
+def _covered_by_forms(template_key: str, forms: list[ExtractedItem]) -> bool:
+    """A template the tender provides its own form for is left to that form."""
+    words = BY_KEY[template_key].keywords
+    return any(any(k in (f.text or "").lower() for k in words) for f in forms)
+
+
+async def _form_text(session: AsyncSession, store: FileStore, item: ExtractedItem, forms: list[ExtractedItem]) -> tuple[str, str | None]:
+    """The form's text: its page and the next ones, up to the next form or FORM_MAX_PAGES pages."""
+    if not item.tender_file_id or not item.page:
+        return item.snippet or item.text, None
+    row = (
+        await session.execute(
+            select(TenderFile, DocumentText)
+            .join(DocumentText, DocumentText.stored_file_id == TenderFile.stored_file_id)
+            .where(TenderFile.id == item.tender_file_id, DocumentText.company_id == item.company_id)
+        )
+    ).first()
+    if row is None or not row[1].text_key:
+        return item.snippet or item.text, row[0].filename if row else None
+    pages = await load_pages(store, row[1].text_key)
+    next_form = min((f.page for f in forms if f.tender_file_id == item.tender_file_id and f.page and f.page > item.page), default=None)
+    last = item.page + FORM_MAX_PAGES - 1
+    if next_form is not None:
+        last = min(last, next_form - 1)
+    text = "\n".join(p.text for p in pages if item.page <= p.page <= last)
+    return text[:FORM_MAX_CHARS], row[0].filename
+
+
+def _form_markup(title: str, filled: str, filename: str | None, page: int | None) -> str:
+    source = f"Copied from {filename}, page {page}." if filename else "Copied from the tender."
+    lines = [f"# {title}", "", f"({source} Check it against the tender and complete the blanks before signing.)", ""]
+    for line in filled.split("\n"):
+        line = line.rstrip()
+        # Keep the form's lines; turn long runs of dots or underscores into the standard blank.
+        lines.append(re.sub(r"(?:_{4,}|\.{6,}|…{3,})", BLANK, line))
+    lines += ["", "[[signature]]"]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+
+
+async def _create_from_template(session, user, tender: Tender | None, key: str, ctx) -> BidDocument:
+    template = BY_KEY.get(key)
+    if template is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "template not found")
+    body, missing = fill_template(template.body, ctx)
+    doc = BidDocument(
+        company_id=user.company_id, tender_id=tender.id if tender else None, template_key=key, source="template",
+        title=template.title, body=body, missing=missing, created_by=user.id,
+    )
+    session.add(doc)
+    return doc
+
+
+async def _create_from_form(session, store, user, tender: Tender, item: ExtractedItem, forms, ctx) -> tuple[BidDocument, str | None]:
+    text, filename = await _form_text(session, store, item, forms)
+    title = (item.text or "Tender form").strip()[:200]
+    note = None
+    if ai_enabled() and text.strip():
+        try:
+            filled = await fill_form_with_ai(title, text, ctx)
+            doc = BidDocument(
+                company_id=user.company_id, tender_id=tender.id, source="ai", title=filled.title.strip()[:300] or title,
+                body=filled.body, missing=filled.missing[:30], extracted_item_id=item.id, created_by=user.id,
+            )
+            session.add(doc)
+            return doc, None
+        except AiError as exc:
+            note = f"AI drafting was skipped ({exc}); the form was copied and filled by the rules."
+    filled_text, _ = fill_form_text(text, ctx)
+    body = _form_markup(title, filled_text, filename, item.page)
+    doc = BidDocument(
+        company_id=user.company_id, tender_id=tender.id, source="tender_form", title=title, body=body,
+        missing=[], extracted_item_id=item.id, created_by=user.id,
+    )
+    session.add(doc)
+    return doc, note
+
+
+# --- routes ----------------------------------------------------------------------------------------
+
+
+@router.get("/templates", response_model=list[TemplateOut])
+async def list_templates(user: CurrentUser) -> list[TemplateOut]:
+    return [TemplateOut(key=t.key, title=t.title, category=t.category, description=t.description) for t in TEMPLATES]
+
+
+@router.get("/tenders/{tender_id}/bid-documents", response_model=BidDocumentsOut)
+async def tender_bid_documents(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentsOut:
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    drafts = await _drafts(session, user.company_id, tender.id)
+    forms, texts = await _tender_texts(session, tender)
+    drafted_templates = {d.template_key for d in drafts if d.template_key}
+    drafted_forms = {d.extracted_item_id for d in drafts if d.extracted_item_id}
+    suggestions = [
+        SuggestionOut(template_key=k, title=BY_KEY[k].title, category=BY_KEY[k].category, reason=why, drafted=k in drafted_templates)
+        for k, why in suggest_templates(texts) if not _covered_by_forms(k, forms)
+    ]
+    names = {
+        f.id: f.filename
+        for f in await session.scalars(select(TenderFile).where(TenderFile.id.in_([i.tender_file_id for i in forms if i.tender_file_id])))
+    } if forms else {}
+    form_out = [
+        FormOut(extracted_item_id=i.id, title=i.text, page=i.page, filename=names.get(i.tender_file_id), drafted=i.id in drafted_forms)
+        for i in forms
+    ]
+    _, present = await library_images(session, store, user.company_id, load=False)
+    return BidDocumentsOut(drafts=[_out(d) for d in drafts], suggestions=suggestions, forms=form_out, images=present, ai=ai_enabled())
+
+
+@router.post("/tenders/{tender_id}/bid-documents", response_model=BidDocumentOut, status_code=status.HTTP_201_CREATED)
+async def create_bid_document(tender_id: uuid.UUID, body: CreateIn, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentOut:
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    if bool(body.template_key) == bool(body.extracted_item_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "give either template_key or extracted_item_id")
+    ctx = build_context(await _profile(session, user.company_id), tender)
+    if body.template_key:
+        doc = await _create_from_template(session, user, tender, body.template_key, ctx)
+    else:
+        forms, _ = await _tender_texts(session, tender)
+        item = next((f for f in forms if f.id == body.extracted_item_id), None)
+        if item is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "form not found in this tender")
+        doc, _ = await _create_from_form(session, store, user, tender, item, forms, ctx)
+    await session.flush()
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.created",
+                       entity_type="bid_document", entity_id=doc.id, details={"tender_id": str(tender.id), "source": doc.source})
+    await session.commit()
+    await session.refresh(doc)
+    return _out(doc)
+
+
+@router.post("/tenders/{tender_id}/bid-documents/prepare", response_model=BidDocumentsOut)
+async def prepare_all(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentsOut:
+    """Draft every suggested template and every form of the tender that isn't drafted yet."""
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    drafts = await _drafts(session, user.company_id, tender.id)
+    forms, texts = await _tender_texts(session, tender)
+    ctx = build_context(await _profile(session, user.company_id), tender)
+    have_templates = {d.template_key for d in drafts if d.template_key}
+    have_forms = {d.extracted_item_id for d in drafts if d.extracted_item_id}
+    created = 0
+    for item in forms:
+        if item.id not in have_forms:
+            await _create_from_form(session, store, user, tender, item, forms, ctx)
+            created += 1
+    for key, _ in suggest_templates(texts):
+        if key not in have_templates and not _covered_by_forms(key, forms):
+            await _create_from_template(session, user, tender, key, ctx)
+            created += 1
+    await session.flush()
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.prepared",
+                       entity_type="tender", entity_id=tender.id, details={"created": created})
+    await session.commit()
+    return await tender_bid_documents(tender_id, user, session, store)
+
+
+@router.get("/bid-documents", response_model=list[BidDocumentOut])
+async def standalone_documents(user: CurrentUser, session: SessionDep) -> list[BidDocumentOut]:
+    """Documents drafted outside any tender (from the template library)."""
+    return [_out(d) for d in await _drafts(session, user.company_id, None)]
+
+
+@router.post("/bid-documents", response_model=BidDocumentOut, status_code=status.HTTP_201_CREATED)
+async def create_standalone(body: CreateIn, user: CurrentUser, session: SessionDep) -> BidDocumentOut:
+    if not body.template_key:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "template_key is required")
+    ctx = build_context(await _profile(session, user.company_id), None)
+    doc = await _create_from_template(session, user, None, body.template_key, ctx)
+    await session.commit()
+    await session.refresh(doc)
+    return _out(doc)
+
+
+@router.get("/bid-documents/{doc_id}", response_model=BidDocumentOut)
+async def get_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> BidDocumentOut:
+    return _out(await _draft_or_404(session, user.company_id, doc_id))
+
+
+@router.patch("/bid-documents/{doc_id}", response_model=BidDocumentOut)
+async def update_bid_document(doc_id: uuid.UUID, body: PatchIn, user: CurrentUser, session: SessionDep) -> BidDocumentOut:
+    doc = await _draft_or_404(session, user.company_id, doc_id)
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    for field, value in changes.items():
+        setattr(doc, field, value.strip() if field == "title" else value)
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.updated",
+                       entity_type="bid_document", entity_id=doc.id, details={"fields": sorted(changes)})
+    await session.commit()
+    await session.refresh(doc)
+    return _out(doc)
+
+
+@router.post("/bid-documents/{doc_id}/refill", response_model=BidDocumentOut)
+async def refill_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentOut:
+    """Draft it again from its template or form, with the profile as it is now (replaces the text)."""
+    doc = await _draft_or_404(session, user.company_id, doc_id)
+    tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
+    ctx = build_context(await _profile(session, user.company_id), tender)
+    if doc.template_key:
+        doc.body, doc.missing = fill_template(BY_KEY[doc.template_key].body, ctx)
+    elif doc.extracted_item_id and tender is not None:
+        forms, _ = await _tender_texts(session, tender)
+        item = next((f for f in forms if f.id == doc.extracted_item_id), None)
+        if item is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "the tender form this was drafted from is no longer there")
+        fresh, _ = await _create_from_form(session, store, user, tender, item, forms, ctx)
+        doc.body, doc.missing, doc.source = fresh.body, fresh.missing, fresh.source
+        session.expunge(fresh)
+    doc.status = "draft"
+    await session.commit()
+    await session.refresh(doc)
+    return _out(doc)
+
+
+@router.delete("/bid-documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> Response:
+    doc = await _draft_or_404(session, user.company_id, doc_id)
+    doc.removed_at = datetime.now(UTC)
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.removed",
+                       entity_type="bid_document", entity_id=doc.id, details={"title": doc.title})
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _render(session, store, user, doc: BidDocument, fmt: str) -> bytes:
+    profile = await _profile(session, user.company_id)
+    tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
+    ctx = build_context(profile, tender)
+    images, _ = await library_images(session, store, user.company_id)
+    letterhead = BY_KEY[doc.template_key].letterhead if doc.template_key in BY_KEY else True
+    blocks = parse(doc.body)
+    render = to_pdf if fmt == "pdf" else to_docx
+    return render(blocks, ctx, list(profile.turnover or []), images, letterhead)
+
+
+_MEDIA = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+@router.get("/bid-documents/{doc_id}/file")
+async def download_bid_document(
+    doc_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep,
+    format: Literal["pdf", "docx"] = Query(default="pdf"),
+) -> Response:
+    doc = await _draft_or_404(session, user.company_id, doc_id)
+    data = await _render(session, store, user, doc, format)
+    name = safe_filename(doc.title, format)
+    return Response(content=data, media_type=_MEDIA[format], headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/tenders/{tender_id}/bid-pack")
+async def bid_pack(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> Response:
+    """One ZIP: every draft as PDF, every library document the checklist matched, and a list of what's missing."""
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    drafts = await _drafts(session, user.company_id, tender.id)
+    checklist = await build_checklist(session, tender)
+    buffer = io.BytesIO()
+    readme = [f"Bid pack for: {tender.title}", f"Tender: {tender.reference_no or ''} ({tender.portal_ref})", ""]
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        readme.append("FORMS (drafted by the app; sign and stamp where needed):")
+        for n, doc in enumerate(drafts, start=1):
+            name = f"1-forms/{n:02d} {safe_filename(doc.title, 'pdf')}"
+            zf.writestr(name, await _render(session, store, user, doc, "pdf"))
+            blanks = doc.body.count(BLANK)
+            readme.append(f"  {name}" + (f"   <- {blanks} blank(s) to fill" if blanks else "") + ("" if doc.status == "final" else "   (draft)"))
+        readme += ["", "DOCUMENTS from the company library:"]
+        added: set[uuid.UUID] = set()
+        n = 0
+        for entry in checklist.entries:
+            if entry.status != "present" or entry.document is None or entry.document.id in added:
+                continue
+            stored = await session.get(StoredFile, entry.document.stored_file_id)
+            if stored is None:
+                continue
+            try:
+                data = await store.get(stored.storage_key)
+            except FileStoreError:
+                readme.append(f"  (could not fetch {entry.document.title})")
+                continue
+            n += 1
+            ext = posixpath.splitext(stored.original_name)[1].lower() or ".pdf"
+            name = f"2-documents/{n:02d} {safe_filename(f'{entry.document.doc_type} - {entry.document.title}', ext.lstrip('.'))}"
+            zf.writestr(name, data)
+            added.add(entry.document.id)
+            readme.append(f"  {name}   (for: {entry.item.text[:90]})")
+        missing = [e for e in checklist.entries if e.status == "missing"]
+        if missing:
+            readme += ["", "STILL MISSING (not in the library):"] + [f"  - {e.item.text[:120]}" for e in missing]
+        zf.writestr("README.txt", "\r\n".join(readme) + "\r\n")
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.pack_downloaded",
+                       entity_type="tender", entity_id=tender.id, details={"forms": len(drafts), "documents": len(added)})
+    await session.commit()
+    name = safe_filename(f"Bid pack {tender.portal_ref}", "zip")
+    return Response(content=buffer.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})

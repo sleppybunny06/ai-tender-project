@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.active_tender.routes import router as active_tender_router
 from app.ai.routes import router as ai_router
+from app.drafting.routes import router as drafting_router
 from app.auth.routes import router as auth_router
 from app.company.routes import router as company_router
 from app.config import get_settings
@@ -75,6 +76,7 @@ def create_app(start_jobs: bool = True) -> FastAPI:
     app.include_router(active_tender_router)
     app.include_router(reading_router)
     app.include_router(ai_router)
+    app.include_router(drafting_router)
     return app
 
 
