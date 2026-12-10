@@ -147,4 +147,5 @@ class CompanyProfileOut(BaseModel):
     bank_name_branch: str | None
     turnover: list[TurnoverYear]
     extras: dict[str, str]
+    filled_from: dict[str, dict] = {}
     updated_at: datetime | None

@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.jobs.crawl import JOB_KIND_CRAWL, run_crawl
 from app.files.store import get_file_store
 from app.jobs.queue import claim_next, fail, finish
+from app.library.reading import JOB_KIND_LIBRARY_READ, run_library_reading
 from app.reading.pipeline import JOB_KIND_READ, run_reading
 
 log = logging.getLogger(__name__)
@@ -27,6 +28,10 @@ async def _crawl_handler(session: AsyncSession, payload: dict) -> None:
 
 async def _read_handler(session: AsyncSession, payload: dict) -> None:
     await run_reading(session, get_file_store(), uuid.UUID(payload["analysis_id"]))
+
+
+async def _library_read_handler(session: AsyncSession, payload: dict) -> None:
+    await run_library_reading(session, get_file_store(), uuid.UUID(payload["library_document_id"]))
 
 
 async def _rank_handler(session: AsyncSession, payload: dict) -> None:
@@ -46,6 +51,7 @@ HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
     JOB_KIND_READ: _read_handler,
     JOB_KIND_RANK: _rank_handler,
     JOB_KIND_INDEX: _index_handler,
+    JOB_KIND_LIBRARY_READ: _library_read_handler,
 }
 
 

@@ -191,6 +191,10 @@ class LibraryDocument(TimestampMixin, Base):
     notes: Mapped[str | None] = mapped_column(Text)
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Reading the document for company details (app/library/reading.py).
+    read_status: Mapped[str | None] = mapped_column(String(20))  # queued | reading | done | unsupported | failed
+    read_message: Mapped[str | None] = mapped_column(Text)
+    facts: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class CompanyProfile(TimestampMixin, Base):
@@ -215,6 +219,8 @@ class CompanyProfile(TimestampMixin, Base):
     bank_name_branch: Mapped[str | None] = mapped_column(Text)
     turnover: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
     extras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # field -> {library_document_id, title, page, quote, at}: the document a field was filled from automatically.
+    filled_from: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 # --- Reading documents (plan 5) ----------------------------------------------------------------

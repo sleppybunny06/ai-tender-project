@@ -29,6 +29,9 @@ class LibraryDocumentOut(BaseModel):
     expired: bool
     expires_soon: bool
     created_at: datetime
+    read_status: str | None = None
+    read_message: str | None = None
+    facts: list[dict] = []
 
 
 class LibraryPatch(BaseModel):

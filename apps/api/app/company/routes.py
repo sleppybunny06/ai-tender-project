@@ -2,7 +2,8 @@
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +52,55 @@ async def put_profile(body: CompanyProfileIn, user: CurrentUser, session: Sessio
             session, company_id=user.company_id, user_id=user.id, action="company.profile_updated",
             entity_type="company_profile", entity_id=profile.id, details={"fields": changed},
         )
+    await session.commit()
+    await session.refresh(profile)
+    return profile
+
+
+@router.get("/company/profile/suggestions")
+async def get_suggestions(user: CurrentUser, session: SessionDep) -> list[dict]:
+    """Details found in the company's documents that the profile lacks or holds differently."""
+    from app.library.reading import profile_suggestions
+
+    return await profile_suggestions(session, user.company_id)
+
+
+class AcceptSuggestion(BaseModel):
+    field: str
+    library_document_id: uuid.UUID
+
+
+@router.post("/company/profile/suggestions/accept", response_model=CompanyProfileOut)
+async def accept_suggestion(body: AcceptSuggestion, user: CurrentUser, session: SessionDep) -> CompanyProfile:
+    """Use a document's value for one profile field (replacing what the profile holds)."""
+    from datetime import UTC, datetime
+
+    from app.library.reading import profile_suggestions
+
+    match = next(
+        (s for s in await profile_suggestions(session, user.company_id)
+         if s["field"] == body.field and s["library_document_id"] == str(body.library_document_id)),
+        None,
+    )
+    if match is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such suggestion")
+    profile, _ = await _get_or_create(session, user.company_id)
+    if body.field.startswith("turnover:"):
+        year = body.field.split(":", 1)[1]
+        rows = [r for r in (profile.turnover or []) if r.get("year") != year]
+        rows.append({"year": year, "amount_inr": match["value"]})
+        profile.turnover = sorted(rows, key=lambda r: r["year"], reverse=True)[:10]
+    else:
+        setattr(profile, body.field, match["value"])
+    profile.filled_from = {
+        **(profile.filled_from or {}),
+        body.field: {"library_document_id": match["library_document_id"], "title": match["title"], "doc_type": match["doc_type"],
+                     "page": match["page"], "quote": match["quote"], "via": match["via"], "at": datetime.now(UTC).isoformat()},
+    }
+    await log_activity(
+        session, company_id=user.company_id, user_id=user.id, action="company.profile_updated",
+        entity_type="company_profile", entity_id=profile.id, details={"fields": [body.field], "from_document": True},
+    )
     await session.commit()
     await session.refresh(profile)
     return profile

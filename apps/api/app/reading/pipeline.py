@@ -227,7 +227,7 @@ async def _convert(session: AsyncSession, store: FileStore, stored: StoredFile, 
 
 
 async def _ocr(
-    session: AsyncSession, store: FileStore, analysis: TenderAnalysis, stored: StoredFile, doc_text: DocumentText,
+    session: AsyncSession, store: FileStore, analysis: TenderAnalysis | None, stored: StoredFile, doc_text: DocumentText,
     settings: Settings, progress: list[int],
 ) -> None:
     pages = await load_pages(store, doc_text.text_key)
@@ -263,11 +263,26 @@ async def _ocr(
             doc_text.ocr_pages_done += 1
         await save_pages(store, doc_text.text_key, pages)
         progress[0] += 1
-        analysis.message = f"Reading scanned pages: {progress[0]} of {progress[1]}"
+        if analysis is not None:
+            analysis.message = f"Reading scanned pages: {progress[0]} of {progress[1]}"
         await session.commit()
     doc_text.status = "done"
     doc_text.message = _ocr_message(pages, settings, unavailable)
     await session.commit()
+
+
+async def text_of(session: AsyncSession, store: FileStore, stored: StoredFile) -> DocumentText:
+    """A stored file's page text, converting it and reading its scanned pages first if that hasn't been done.
+    Used for files outside a tender reading, such as the company's own documents."""
+    settings = get_settings()
+    doc_text = await session.scalar(
+        select(DocumentText).where(DocumentText.company_id == stored.company_id, DocumentText.stored_file_id == stored.id)
+    )
+    if doc_text is None:
+        doc_text = await _convert(session, store, stored, settings)
+    if doc_text.status == "ocr":
+        await _ocr(session, store, None, stored, doc_text, settings, [doc_text.ocr_pages_done, doc_text.ocr_pages_total])
+    return doc_text
 
 
 async def _ocr_page(data: bytes, page: int, is_pdf: bool, settings: Settings) -> str:

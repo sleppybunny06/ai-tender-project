@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.files.routes import StoreDep
 from app.files.service import UploadRejected, clean_filename, extension, ingest_upload
 from app.files.store import FileStoreError
+from app.library.reading import request_library_reading
 from app.library.schemas import LibraryDocumentOut, LibraryPatch, clean_doc_type
 from app.models import LibraryDocument, StoredFile
 from app.tenders.schemas import IST
@@ -54,6 +55,7 @@ def _out(doc: LibraryDocument, stored: StoredFile) -> LibraryDocumentOut:
         id=doc.id, doc_type=doc.doc_type, title=doc.title, filename=doc.filename, stored_file_id=stored.id,
         size=stored.size, valid_from=doc.valid_from, valid_until=doc.valid_until, year=doc.year, notes=doc.notes,
         expired=expired, expires_soon=soon, created_at=doc.created_at,
+        read_status=doc.read_status, read_message=doc.read_message, facts=list((doc.facts or {}).get("items", [])),
     )
 
 
@@ -128,7 +130,8 @@ async def add_library_document(
     notes: Annotated[str | None, Form()] = None,
 ) -> LibraryDocumentOut:
     try:
-        doc_type = clean_doc_type(doc_type)
+        # "auto": stored as "Other" until reading the document recognises its type.
+        doc_type = "Other" if doc_type.strip().lower() == "auto" else clean_doc_type(doc_type)
     except ValueError as exc:
         raise _unprocessable(str(exc)) from None
     start, end = _form_date(valid_from, "valid from"), _form_date(valid_until, "valid until")
@@ -157,6 +160,7 @@ async def add_library_document(
     )
     session.add(doc)
     await session.flush()
+    await request_library_reading(session, doc)  # fills the profile from the document in the background
     await log_activity(
         session, company_id=user.company_id, user_id=user.id, action="library.added",
         entity_type="library_document", entity_id=doc.id, details={"doc_type": doc_type, "filename": doc.filename},
@@ -196,3 +200,14 @@ async def remove_library_document(doc_id: uuid.UUID, user: CurrentUser, session:
     )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/library/{doc_id}/read", response_model=LibraryDocumentOut, status_code=status.HTTP_202_ACCEPTED)
+async def read_library_document(doc_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> LibraryDocumentOut:
+    """Read the document again (after AI is switched on, or when the first reading failed)."""
+    doc, stored = await _get_doc(session, user.company_id, doc_id)
+    if doc.read_status not in ("queued", "reading"):
+        await request_library_reading(session, doc)
+        await session.commit()
+        await session.refresh(doc)
+    return _out(doc, stored)
