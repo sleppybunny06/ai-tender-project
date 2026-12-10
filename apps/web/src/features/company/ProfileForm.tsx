@@ -4,7 +4,8 @@ import { type FormEvent, type ReactNode, useEffect, useId, useState } from "reac
 import useSWR from "swr";
 import { Button, Card, ErrorPanel, Input, Textarea, labelClass, CardSkeleton } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
-import type { CompanyProfile } from "@/lib/types";
+import type { CompanyProfile, FilledFrom, ProfileSuggestion } from "@/lib/types";
+import { fieldLabel } from "./fieldLabels";
 
 const MAX_TURNOVER = 10;
 const PROFILE_KEY = "company/profile";
@@ -60,9 +61,84 @@ const same = (a: FormState, b: FormState) => JSON.stringify(toBody(a)) === JSON.
 
 export function ProfileForm() {
   const { data, error, mutate } = useSWR<CompanyProfile, ApiError>(PROFILE_KEY, fetcher);
+  // Bumped when a suggestion is accepted, so the form starts again from the updated profile.
+  const [version, setVersion] = useState(0);
   if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
   if (!data) return <CardSkeleton label="Loading the company profile" lines={8} />;
-  return <Editor key={data.id} initial={data} onSaved={(p) => mutate(p, { revalidate: false })} />;
+  return (
+    <div className="space-y-6">
+      <Suggestions
+        onAccepted={(p) => {
+          mutate(p, { revalidate: false });
+          setVersion((v) => v + 1);
+        }}
+      />
+      <Editor key={`${data.id}-${version}`} initial={data} onSaved={(p) => mutate(p, { revalidate: false })} />
+    </div>
+  );
+}
+
+function sourceHint(from: FilledFrom | undefined): string | undefined {
+  if (!from) return undefined;
+  const page = from.page ? `, page ${from.page}` : "";
+  return `Filled from ${from.doc_type && from.doc_type !== "Other" ? from.doc_type : from.title}${page}${from.via === "ai" ? " (read by AI)" : ""}.`;
+}
+
+function Suggestions({ onAccepted }: { onAccepted: (p: CompanyProfile) => void }) {
+  const { data, mutate } = useSWR<ProfileSuggestion[], ApiError>(`${PROFILE_KEY}/suggestions`, fetcher);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!data || data.length === 0) return null;
+
+  async function accept(s: ProfileSuggestion) {
+    const id = `${s.field}:${s.library_document_id}`;
+    setBusy(id);
+    setError(null);
+    try {
+      const updated = await apiSend<CompanyProfile>("POST", `${PROFILE_KEY}/suggestions/accept`, {
+        field: s.field,
+        library_document_id: s.library_document_id,
+      });
+      onAccepted(updated);
+      await mutate();
+    } catch (e) {
+      setError((e as ApiError).detail);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card className="sm:p-7">
+      <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">Found in your documents</h2>
+      <p className="mt-1 text-[13px] text-ink-2">
+        These details were read from your company documents and differ from, or are missing in, the profile. Nothing is changed until you choose.
+      </p>
+      {error && <p role="alert" className="mt-3 text-[13px] text-bad">{error}</p>}
+      <ul className="mt-4 divide-y divide-line-soft">
+        {data.map((s) => {
+          const id = `${s.field}:${s.library_document_id}`;
+          return (
+            <li key={id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+              <div className="min-w-0 text-[13px]">
+                <div className="font-medium text-ink">
+                  {fieldLabel(s.field)}: <span className="break-words">{String(s.value)}</span>
+                </div>
+                <div className="mt-0.5 text-ink-2">
+                  From {s.doc_type && s.doc_type !== "Other" ? s.doc_type : s.title}
+                  {s.page ? `, page ${s.page}` : ""}
+                  {s.via === "ai" ? " (read by AI)" : ""}. The profile has: {s.current === null || s.current === "" ? "nothing" : String(s.current)}
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => accept(s)} aria-label={`Use ${fieldLabel(s.field)} from ${s.title}`}>
+                {busy === id ? "Saving…" : "Use this"}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
 }
 
 function Editor({ initial, onSaved }: { initial: CompanyProfile; onSaved: (p: CompanyProfile) => void }) {
@@ -123,7 +199,7 @@ function Editor({ initial, onSaved }: { initial: CompanyProfile; onSaved: (p: Co
       value={state.text[k]}
       onChange={(v) => setText(k, v)}
       error={errors[k]}
-      hint={opts.hint}
+      hint={[opts.hint, sourceHint(initial.filled_from?.[k])].filter(Boolean).join(". ") || undefined}
       type={opts.type}
       multiline={opts.multiline}
       maxLength={opts.maxLength}

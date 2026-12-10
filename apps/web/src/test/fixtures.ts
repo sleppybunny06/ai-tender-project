@@ -81,6 +81,9 @@ export function libraryDoc(overrides: Partial<LibraryDocument> = {}): LibraryDoc
     expired: false,
     expires_soon: false,
     created_at: "2026-11-27T05:30:00Z",
+    read_status: null,
+    read_message: null,
+    facts: [],
     ...overrides,
   };
 }

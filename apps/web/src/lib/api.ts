@@ -108,3 +108,26 @@ export function useMe() {
 export function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return request<T>(`/api/backend/${path}`, { method: "POST", headers: { ...CSRF_HEADERS, accept: "application/json" }, body: form });
 }
+
+/**
+ * Fetch a generated file (a PDF, Word file or ZIP the backend makes on request) and save it as `filename`.
+ * Unlike stored files there is no signed URL: the request needs the session, so the browser fetches it and
+ * hands the bytes to a temporary link.
+ */
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/backend/${path}`, { credentials: "same-origin" });
+  } catch {
+    throw new ApiError(0, UNREACHABLE_TEXT);
+  }
+  if (!res.ok) await handle(res);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

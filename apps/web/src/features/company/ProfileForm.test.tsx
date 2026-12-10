@@ -15,6 +15,28 @@ const serve = (p: CompanyProfile) => server.use(http.get(PROFILE, () => HttpResp
 const turnoverRows = () => within(screen.getByRole("group", { name: "Turnover" })).getAllByRole("row").slice(1);
 
 describe("ProfileForm", () => {
+  it("offers_details_found_in_documents_and_applies_one", async () => {
+    serve(companyProfile({ cin: null, filled_from: { gstin: { library_document_id: "d1", title: "gst", doc_type: "GST certificate", page: 1, quote: "q", via: "rule", at: "2026-12-10T05:30:00Z" } } }));
+    let accepted: unknown = null;
+    server.use(
+      http.get(backend("company/profile/suggestions"), () =>
+        HttpResponse.json(accepted ? [] : [{ field: "cin", value: "U72200JH2016OPC003609", current: null, library_document_id: "d2", title: "cin", doc_type: "Incorporation certificate", page: 1, quote: "q", via: "rule" }]),
+      ),
+      http.post(backend("company/profile/suggestions/accept"), async ({ request }) => {
+        accepted = await request.json();
+        return HttpResponse.json(companyProfile({ cin: "U72200JH2016OPC003609" }));
+      }),
+    );
+    renderWithSWR(<ProfileForm />);
+    const user = userEvent.setup();
+    expect(await screen.findByText("Found in your documents")).toBeInTheDocument();
+    expect(screen.getByText(/From Incorporation certificate, page 1. The profile has: nothing/)).toBeInTheDocument();
+    expect(screen.getByText("15 characters. Filled from GST certificate, page 1.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use CIN from cin" }));
+    await waitFor(() => expect(accepted).toEqual({ field: "cin", library_document_id: "d2" }));
+    expect(await screen.findByLabelText("CIN")).toHaveValue("U72200JH2016OPC003609");
+  });
+
   it("loads_and_shows_profile", async () => {
     serve(companyProfile());
     renderWithSWR(<ProfileForm />);

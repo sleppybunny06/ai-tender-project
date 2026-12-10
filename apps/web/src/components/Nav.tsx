@@ -15,6 +15,7 @@ const ICONS: Record<string, ReactNode> = {
   add: <path d="M8 3v10M3 8h10" />,
   watch: <path d="M1.75 8s2.25-4.5 6.25-4.5S14.25 8 14.25 8 12 12.5 8 12.5 1.75 8 1.75 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />,
   library: <path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" />,
+  templates: <path d="M4 2.5h6l2.5 2.5v8.5h-8.5zM10 2.5V5h2.5M5.5 8h5M5.5 10.5h5" />,
   company: <path d="M2.5 13.5v-9l5-2 5 2v9M2.5 13.5h10M6 7h.5M9.5 7h.5M6 10h.5M9.5 10h.5" />,
   status: <path d="M1.75 8.5h2.5l2-4.5 3.5 8 2-3.5h2.5" />,
   users: <path d="M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 13.5c.5-2.5 2.25-4 4.5-4s4 1.5 4.5 4M11 3a2.25 2.25 0 0 1 0 4.5M12.5 9.75c1.1.6 1.8 1.9 2 3.75" />,
@@ -35,6 +36,7 @@ const GROUPS: { label: string; links: NavLink[] }[] = [
     links: [
       { href: "/library", label: "Company documents", icon: "library" },
       { href: "/company", label: "Company profile", icon: "company" },
+      { href: "/templates", label: "Templates", icon: "templates" },
       { href: "/settings/watchlist", label: "Watch list", icon: "watch" },
     ],
   },

@@ -1,0 +1,295 @@
+"use client";
+
+import Link from "next/link";
+import { useId, useState } from "react";
+import useSWR from "swr";
+import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, SectionTitle, Textarea, cx } from "@/components/ui";
+import { type ApiError, apiDownload, apiSend, fetcher } from "@/lib/api";
+import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
+
+const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI" };
+
+function fileName(title: string, ext: string) {
+  return `${title.replace(/[^A-Za-z0-9 ._()-]+/g, "").trim().slice(0, 80) || "document"}.${ext}`;
+}
+
+/** The bid's letters, declarations and forms: suggested, drafted from the profile, edited, downloaded. */
+export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portalRef?: string }) {
+  const key = `tenders/${encodeURIComponent(tenderId)}/bid-documents`;
+  const { data, error, mutate } = useSWR<BidDocumentsData, ApiError>(key, fetcher);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<BidDocument | null>(null);
+
+  async function run(label: string, fn: () => Promise<unknown>) {
+    setBusy(label);
+    setActionError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setActionError((e as ApiError).detail);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const prepareAll = () =>
+    run("prepare", async () => {
+      const next = await apiSend<BidDocumentsData>("POST", `${key}/prepare`);
+      await mutate(next, { revalidate: false });
+    });
+  const draft = (body: { template_key?: string; extracted_item_id?: string }, label: string) =>
+    run(label, async () => {
+      await apiSend<BidDocument>("POST", key, body);
+      await mutate();
+    });
+  const remove = (doc: BidDocument) => {
+    if (!window.confirm(`Remove the draft "${doc.title}"?`)) return;
+    void run(`remove:${doc.id}`, async () => {
+      await apiSend("DELETE", `bid-documents/${encodeURIComponent(doc.id)}`);
+      if (editing?.id === doc.id) setEditing(null);
+      await mutate();
+    });
+  };
+  const download = (doc: BidDocument, format: "pdf" | "docx") =>
+    run(`${format}:${doc.id}`, () => apiDownload(`bid-documents/${encodeURIComponent(doc.id)}/file?format=${format}`, fileName(doc.title, format)));
+  const pack = () => run("pack", () => apiDownload(`tenders/${encodeURIComponent(tenderId)}/bid-pack`, fileName(`Bid pack ${portalRef ?? ""}`, "zip")));
+
+  if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
+  if (!data) {
+    return (
+      <Card className="sm:p-7">
+        <LinesSkeleton label="Loading bid documents" lines={4} />
+      </Card>
+    );
+  }
+
+  const toDraft = data.suggestions.filter((s) => !s.drafted).length + data.forms.filter((f) => !f.drafted).length;
+  const missingImages = (["letterhead", "signature", "seal"] as const).filter((k) => !data.images[k]);
+
+  return (
+    <Card className="sm:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <SectionTitle
+          title="Bid documents"
+          description="Letters, declarations and forms for this bid, filled from the company profile and the tender. Review each one, fill any blanks, mark it final, then download the bid pack."
+        />
+        <div className="flex flex-wrap gap-2">
+          {toDraft > 0 && (
+            <Button onClick={prepareAll} disabled={busy !== null}>
+              {busy === "prepare" ? "Preparing…" : `Prepare all (${toDraft})`}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={pack} disabled={busy !== null || data.drafts.length === 0}>
+            {busy === "pack" ? "Building…" : "Download bid pack (ZIP)"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4 space-y-1.5 text-[12.5px] text-ink-2">
+        <p>
+          {data.ai
+            ? "The tender's own forms are filled by AI from the profile; anything it can't find is left blank."
+            : "The tender's own forms are copied from its documents and their name, address and registration lines are filled in. With AI switched on, whole forms are filled."}
+        </p>
+        {missingImages.length > 0 && (
+          <p>
+            To print your {missingImages.join(", ").replace("seal", "company seal")} on the forms, add {missingImages.length === 1 ? "it" : "them"} as an
+            image in{" "}
+            <Link href="/library" className="underline underline-offset-2 hover:text-ink">
+              Company documents
+            </Link>{" "}
+            (types Letterhead, Signature, Company seal).
+          </p>
+        )}
+      </div>
+
+      {actionError && (
+        <p role="alert" className="mt-4 text-[13px] text-bad">
+          {actionError}
+        </p>
+      )}
+
+      {data.drafts.length > 0 && (
+        <ul className="mt-6 divide-y divide-line-soft border-y border-line-soft">
+          {data.drafts.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <div className="font-medium tracking-[-0.01em] text-ink">{d.title}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <Badge tone={d.source === "ai" ? "blue" : "grey"}>{SOURCE_LABEL[d.source]}</Badge>
+                  {d.status === "final" ? <Badge tone="green">Final</Badge> : <Badge tone="slate">Draft</Badge>}
+                  {d.blanks > 0 && <Badge tone="amber">{`${d.blanks} blank${d.blanks === 1 ? "" : "s"} to fill`}</Badge>}
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-1.5">
+                <Button size="sm" variant="secondary" onClick={() => setEditing(d)} aria-label={`Review ${d.title}`}>
+                  Review
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => download(d, "pdf")} aria-label={`Download ${d.title} as PDF`}>
+                  {busy === `pdf:${d.id}` ? "…" : "PDF"}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => download(d, "docx")} aria-label={`Download ${d.title} as Word`}>
+                  {busy === `docx:${d.id}` ? "…" : "Word"}
+                </Button>
+                <Button size="sm" variant="ghost" className="hover:bg-red-50 hover:text-bad" onClick={() => remove(d)} aria-label={`Remove ${d.title}`}>
+                  Remove
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {editing && (
+        <DraftEditor
+          key={editing.id}
+          doc={editing}
+          onClose={() => setEditing(null)}
+          onSaved={async (doc) => {
+            setEditing(doc);
+            await mutate();
+          }}
+        />
+      )}
+
+      {(data.forms.some((f) => !f.drafted) || data.suggestions.some((s) => !s.drafted)) && (
+        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+          {data.forms.some((f) => !f.drafted) && (
+            <div>
+              <h3 className="text-[13px] font-medium text-ink">The tender&apos;s own forms</h3>
+              <ul className="mt-2 space-y-2">
+                {data.forms
+                  .filter((f) => !f.drafted)
+                  .map((f) => (
+                    <li key={f.extracted_item_id} className="flex items-start justify-between gap-3 text-[13px]">
+                      <span className="text-ink-2">
+                        <span className="text-ink">{f.title}</span>
+                        {f.filename ? ` · ${f.filename}${f.page ? `, page ${f.page}` : ""}` : ""}
+                      </span>
+                      <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => draft({ extracted_item_id: f.extracted_item_id }, `form:${f.extracted_item_id}`)}>
+                        {busy === `form:${f.extracted_item_id}` ? "Drafting…" : "Draft"}
+                      </Button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+          {data.suggestions.some((s) => !s.drafted) && (
+            <div>
+              <h3 className="text-[13px] font-medium text-ink">Suggested from the template library</h3>
+              <ul className="mt-2 space-y-2">
+                {data.suggestions
+                  .filter((s) => !s.drafted)
+                  .map((s) => (
+                    <li key={s.template_key} className="flex items-start justify-between gap-3 text-[13px]">
+                      <span className="text-ink-2">
+                        <span className="text-ink">{s.title}</span> · {s.reason}
+                      </span>
+                      <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => draft({ template_key: s.template_key }, `tpl:${s.template_key}`)}>
+                        {busy === `tpl:${s.template_key}` ? "Drafting…" : "Draft"}
+                      </Button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClose: () => void; onSaved: (doc: BidDocument) => void | Promise<void> }) {
+  const id = useId();
+  const [title, setTitle] = useState(doc.title);
+  const [body, setBody] = useState(doc.body);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = title !== doc.title || body !== doc.body;
+  const path = `bid-documents/${encodeURIComponent(doc.id)}`;
+
+  async function send(label: string, fn: () => Promise<BidDocument>) {
+    setBusy(label);
+    setError(null);
+    try {
+      const saved = await fn();
+      setTitle(saved.title);
+      setBody(saved.body);
+      await onSaved(saved);
+    } catch (e) {
+      setError((e as ApiError).detail);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const save = (status?: "draft" | "final") => send(status ?? "save", () => apiSend<BidDocument>("PATCH", path, { title, body, ...(status ? { status } : {}) }));
+  const refill = () => {
+    if (dirty || doc.status === "final") {
+      if (!window.confirm("Fill this document again from the profile? Your edits to its text will be replaced.")) return;
+    }
+    void send("refill", () => apiSend<BidDocument>("POST", `${path}/refill`));
+  };
+
+  return (
+    <div className="mt-6 rounded-xl border border-line bg-subtle/60 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[14px] font-medium text-ink">Review: {doc.title}</h3>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+      {doc.missing.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-ink-2">
+          Not in the profile, left blank: {doc.missing.join(", ")}.{" "}
+          <Link href="/company" className="underline underline-offset-2 hover:text-ink">
+            Add them to the profile
+          </Link>{" "}
+          and use “Fill again”, or type them here.
+        </p>
+      )}
+      <label htmlFor={`${id}-title`} className="mt-4 block text-[12.5px] font-medium text-ink-2">
+        Title
+      </label>
+      <Input id={`${id}-title`} className="mt-1 w-full" value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
+      <label htmlFor={`${id}-body`} className="mt-4 block text-[12.5px] font-medium text-ink-2">
+        Text
+      </label>
+      <Textarea
+        id={`${id}-body`}
+        className={cx("mt-1 w-full font-mono text-[12.5px] leading-relaxed")}
+        rows={18}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+      />
+      <p className="mt-1.5 text-[12px] text-ink-3">
+        “# ” starts a heading; a blank line starts a new paragraph; “| a | b |” lines make a table; [[signature]] is where the signatory signs. Blanks (______) are for you to fill.
+      </p>
+      {error && (
+        <p role="alert" className="mt-3 text-[13px] text-bad">
+          {error}
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button onClick={() => save()} disabled={busy !== null || !dirty}>
+          {busy === "save" ? "Saving…" : "Save"}
+        </Button>
+        {doc.status === "final" ? (
+          <Button variant="secondary" onClick={() => save("draft")} disabled={busy !== null}>
+            Back to draft
+          </Button>
+        ) : (
+          <Button variant="secondary" onClick={() => save("final")} disabled={busy !== null}>
+            {busy === "final" ? "Saving…" : "Mark final"}
+          </Button>
+        )}
+        {(doc.template_key || doc.extracted_item_id) && (
+          <Button variant="ghost" onClick={refill} disabled={busy !== null}>
+            {busy === "refill" ? "Filling…" : "Fill again"}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
