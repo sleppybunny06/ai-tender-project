@@ -24,7 +24,7 @@ The backend is a Docker image built from `apps/api/Dockerfile`.
 ### Render
 
 1. New → Web Service → connect the GitHub repo.
-2. Root directory: `backend`. Runtime: Docker. Region: Singapore (nearest to
+2. Root directory: `apps/api`. Runtime: Docker. Region: Singapore (nearest to
    India). Instance: Free.
 3. Environment variables:
 
@@ -54,7 +54,7 @@ Render's free tier has no shell, so create the first admin from your own PC agai
 the Supabase database:
 
 ```powershell
-cd backend
+cd apps\api
 # DATABASE_URL comes from apps/api/.env (git-ignored), or set $env:DATABASE_URL first.
 .\.venv\Scripts\python -m app.cli create-admin --email you@company.com --name "Your Name"
 ```
@@ -79,7 +79,7 @@ the watch list contribute all their tenders, whatever the keywords say.
 
 ### Railway
 
-New project → Deploy from GitHub repo → set the service root to `backend`
+New project → Deploy from GitHub repo → set the service root to `apps/api`
 (Railway detects the Dockerfile) → add the same environment variables →
 region: Southeast Asia.
 
@@ -161,12 +161,12 @@ Windows PC in India instead:
    all three portals and logs to `private-data/runner-logs/` (kept 30 days). Check it first
    without crawling:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File backend\dev\run-crawl.ps1 -Check
+   powershell -ExecutionPolicy Bypass -File apps\api\dev\run-crawl.ps1 -Check
    ```
    Then register the task, which runs daily at 07:00 and 16:00, wakes the PC when plugged in, and
    catches up after a missed time:
    ```powershell
-   $s = "C:\path\to\ai-tender-project\backend\dev\run-crawl.ps1"
+   $s = "C:\path\to\ai-tender-project\apps\api\dev\run-crawl.ps1"
    $a = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$s`""
    $t = @((New-ScheduledTaskTrigger -Daily -At 07:00), (New-ScheduledTaskTrigger -Daily -At 16:00))
    $o = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew
@@ -241,7 +241,7 @@ everything below still works on the rules alone.
   `tesseract-ocr-hin` from Debian. To check an image locally:
   ```powershell
   docker build -t tender-api-test backend
-  docker run --rm -m 512m --cpus 0.1 -v "${PWD}\backend\dev\ocr_smoke.py:/app/dev/ocr_smoke.py:ro" tender-api-test python -m dev.ocr_smoke
+  docker run --rm -m 512m --cpus 0.1 -v "${PWD}\apps\api\dev\ocr_smoke.py:/app/dev/ocr_smoke.py:ro" tender-api-test python -m dev.ocr_smoke
   ```
   It prints the languages and the text it read, and exits 1 if anything is missing.
 - **Speed on Render free.** Measured in the production image limited like Render free (512 MB,
@@ -259,8 +259,9 @@ everything below still works on the rules alone.
   tenders is read once, and **Read again** costs almost nothing. It is a few percent of the size
   of the documents and is not counted by the storage meter.
 - **RapidOCR needs about 1 GB of RAM.** A page peaks around 380 MB in its own child process on top
-  of the app, which is too much for Render's 512 MB instances (Free and Starter). There, set
-  `OCR_ENGINE=tesseract`; use `rapid` (the default) locally, on the runner PC, or on a 1 GB+ host.
+  of the app, which is too much for Render's 512 MB instances (Free and Starter). The Docker
+  image therefore defaults to `OCR_ENGINE=tesseract`; set `OCR_ENGINE=rapid` on a 1 GB+ host. Run from source
+  (locally, on the runner PC) the default is `rapid`.
 - **Optional settings:**
 
   | Name | Default | What it does |
@@ -269,7 +270,7 @@ everything below still works on the rules alone.
   | `OCR_DPI` | `200` | Resolution scanned pages are drawn at |
   | `OCR_MAX_PAGES_PER_FILE` | `60` | Scanned pages read per file |
   | `OCR_TIMEOUT_SECONDS` | `180` | A page taking longer is skipped |
-  | `OCR_ENGINE` | `rapid` | `rapid` (RapidOCR, Tesseract fallback) or `tesseract` (512 MB hosts) |
+  | `OCR_ENGINE` | `tesseract` in the Docker image, `rapid` from source | `rapid` (RapidOCR, Tesseract fallback; needs 1 GB+) or `tesseract` (512 MB hosts such as Render Free) |
   | `RAPID_OCR_MAX_SIDE` | `1024` | Page images are scaled to this many pixels for RapidOCR; higher reads small print better and uses more memory |
   | `RAPID_OCR_MIN_CONFIDENCE` | `0.75` | Below this, the page is read again by Tesseract |
 

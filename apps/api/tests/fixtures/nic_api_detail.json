@@ -1,0 +1,210 @@
+{
+ "tenderDetails": {
+  "id": "PknmMMzxtgq7Uww6GJDpZw",
+  "tenderId": "2026_BCD_121638_1",
+  "tenderRefNo": "06/BCD/EE/KODERMA/2026-27 (GR-1)",
+  "tenderTitle": "Construction of RCC Drain with Cover from Primary School Pispiro to Ranjeet Rajak Land Block Jainagar, Dist Koderma",
+  "orgChain": "BCD EinC||BCD CE||BCD SE HAZARIBAGH||BCD EE, KODERMA",
+  "tenderBasicId": "3nSFB2mrZMKrjrLhhO9fqA",
+  "tenderStage": "To_be_Opened",
+  "formOfContract": "Item Rate",
+  "packetNumber": 2,
+  "boTypeId": 3,
+  "tenderStatus": "Published",
+  "enableTemplateDetail": "Yes",
+  "twoStageTender": false
+ },
+ "tenderOtherInfo": {
+  "tenderBasicDetails": {
+   "tenderType": "Open Tender",
+   "tenderCategory": "Works",
+   "isAllowGte": "No",
+   "paymentMode": "Online",
+   "isAllowMultiCurrencyForFee": "No",
+   "isAllowWithdrawl": "No",
+   "formOfContract": "Item Rate",
+   "noOfCovers": 2,
+   "isAllowItemwiseTechEval": "No",
+   "isAllowMultiCurrencyForBOQ": "No",
+   "isAllowTwoStageBidding": "No",
+   "forceGTECompliance": false,
+   "mclAllowed": false,
+   "publishDate": "10-Dec-2026 09:00 AM"
+  },
+  "tenderCoverDocuments": [
+   {
+    "coverType": "Fee/PreQual/Technical",
+    "documentDTOList": [
+     {
+      "coverNo": "7KXYeE-WRNMZNAfOeoAO8w",
+      "coverType": "Fee/PreQual/Technical",
+      "coverDesc": "Fee/PreQual/Technical",
+      "docType": ".pdf"
+     }
+    ],
+    "sno": 1
+   },
+   {
+    "coverType": "Finance",
+    "documentDTOList": [
+     {
+      "coverNo": "qNs3NaUjYk7odVXM4jzdIw",
+      "coverType": "Finance",
+      "coverDesc": "boq",
+      "docType": ".xls"
+     }
+    ],
+    "sno": 2
+   }
+  ],
+  "offlinePayments": [],
+  "onlineBankers": [
+   {
+    "id": 1,
+    "paymentInstrument": "SBI Bank"
+   }
+  ],
+  "tenderFeeDetails": {
+   "tenderFee": "10,000",
+   "tenderFeeGST": null,
+   "processingFee": "0.00",
+   "processingFeeGST": null,
+   "totalTenderFee": "10,000",
+   "feePayableTo": "Nil",
+   "feePayableAt": "Nil",
+   "exemptionAllowed": "No",
+   "vatFee": "0.00",
+   "surchargeGST": null,
+   "otherFee": "0.00",
+   "otherChargesGST": null
+  },
+  "feeHeaderDetails": [
+   "Tender Fee",
+   "EMD Amount"
+  ],
+  "tenderWorkItemDetails": {
+   "tenderTitle": "Construction of RCC Drain with Cover from Primary School Pispiro to Ranjeet Rajak Land Block Jainagar, Dist Koderma",
+   "workDescription": "Construction of RCC Drain with Cover from Primary School Pispiro to Ranjeet Rajak Land Block Jainagar, Dist Koderma",
+   "preQualDetails": "Please refer Tender documents.",
+   "remarks": "NA",
+   "showTenderValue": "true",
+   "currencyName": null,
+   "tenderValue": "54,57,626",
+   "productCategory": "Civil Works",
+   "productSubCategory": null,
+   "contractType": "Tender",
+   "bidValidity": 180,
+   "periodOfWork": "120",
+   "location": "JAINAGAR",
+   "pincode": 825318,
+   "prebidMeetingPlace": "NA",
+   "prebidMeetingAddress": "NA",
+   "preBidMeetingDate": "NA",
+   "bidOpeningPlace": "SE BCD CIRCLE HAZARIBAG",
+   "allowNDATender": "No",
+   "allowPrefBidder": "No",
+   "allowtqualifytendercritiria": "No",
+   "enableMediaPublishDate": "No",
+   "enableBulletinDate": "No",
+   "allowEagreement": "No",
+   "showBidderConsent": "false",
+   "allowBidderConsent": "No",
+   "allowLoaLevel": "No",
+   "shortTender": "No",
+   "showTenderValueAllowable": "No",
+   "tenderValueAllowableReason": null,
+   "shortTenderReason": null,
+   "isPrivilegeBidder": null,
+   "isMediaPublishAllowed": false,
+   "isTenderBulletinAllowed": false,
+   "iseAggrementAllowed": false,
+   "isEnableShortTender": false,
+   "tenderStatus": null,
+   "isFtaEnabled": false,
+   "allowFtaBidder": "No",
+   "tenderClass": "II class"
+  },
+  "tenderCriticalDates": {
+   "mediaPublishDate": null,
+   "tenderBulletinDate": null,
+   "publishDate": "10-Dec-2026 09:00 AM",
+   "docSaleStartDate": "10-Dec-2026 09:00 AM",
+   "docSaleEndDate": "15-Dec-2026 03:00 PM",
+   "clarificationStartDate": "NA",
+   "clarificationEndDate": "NA",
+   "bidSubStartDate": "10-Dec-2026 09:00 AM",
+   "bidSubEndDate": "15-Dec-2026 03:00 PM",
+   "bidOpeningDate": "16-Dec-2026 03:00 PM",
+   "finBidOpeningDate": null,
+   "ndaBidSubClosingDate": "NA",
+   "ndaBidSubApprovalDate": "NA",
+   "isNdaTender": false,
+   "tenderStatus": null,
+   "preBidMeetingDate": null,
+   "finPublishDate": null,
+   "finBidsubOpeningDate": null,
+   "finBidsubClosingDate": null,
+   "finPreBidMeetingDate": null,
+   "publishedDate": null
+  },
+  "nitDocuments": [
+   {
+    "id": 1,
+    "documentName": "Tendernotice_1.pdf",
+    "description": "NIT",
+    "docSize": 123.57,
+    "docCode": "qGIg9ZvgmycdNyRTbV5O4Q"
+   }
+  ],
+  "workItemDocuments": [
+   {
+    "id": 1,
+    "documentType": "BOQ",
+    "documentName": "BOQ_164647.xls",
+    "description": "BOQ",
+    "docSize": 289.0,
+    "docCode": "JLZhMmIUJPdxNgUSAlmABQ",
+    "zipDocumentName": "work_164647.zip"
+   },
+   {
+    "id": 2,
+    "documentType": "Tender Documents",
+    "documentName": "F2RCCDRAIN.pdf",
+    "description": "F2 TERM CONDITION",
+    "docSize": 4276.43,
+    "docCode": "JLZhMmIUJPdxNgUSAlmABQ",
+    "zipDocumentName": "work_164647.zip"
+   }
+  ],
+  "ndaDocuments": [],
+  "preBidMeetingDocuments": [],
+  "foreignCurrency": [],
+  "foreignCurrencyBOQ": [],
+  "preferentialCategory": [],
+  "tenderInvitingAuthority": {
+   "invitingOfficer": "EXECUTIVE ENGINEER",
+   "invitingOfficerAddress": "BUILDING DIVISION KODEMA"
+  },
+  "showAlertMsg": null,
+  "docDownBlock": false,
+  "oiddocuments": [],
+  "tenderFtaDetails": [],
+  "emdfeeDetails": {
+   "emdAmount": "1,09,200",
+   "emdFeeGST": null,
+   "emdExemptionAllowed": "No",
+   "emdFeeType": "fixed",
+   "emdPercentage": "NA",
+   "emdPayableTo": "Nil",
+   "emdPayableAt": "Nil",
+   "bgRequired": "No",
+   "ebgRequired": "No",
+   "minDirectEmdAmount": "0",
+   "swiftTransRequired": "No",
+   "orgBgRequired": false,
+   "orgEbgRequired": false,
+   "orgSwiftTransRequired": false
+  },
+  "tenderCorrigendums": []
+ }
+}

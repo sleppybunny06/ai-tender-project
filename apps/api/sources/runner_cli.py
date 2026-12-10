@@ -11,7 +11,7 @@ import asyncio
 import faulthandler
 import os
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from datetime import datetime
 from decimal import Decimal
 
@@ -92,7 +92,9 @@ async def run(
     async with httpx.AsyncClient(base_url=api_url.rstrip("/"), headers={"X-Runner-Token": token}, timeout=60) as api:
         resp = await api.get("/ingest/watchlist")
         resp.raise_for_status()
-        watch = WatchSpec(**resp.json())
+        # Only the fields this runner knows: a newer server may send more, and an older runner must keep working.
+        names = {f.name for f in fields(WatchSpec)}
+        watch = WatchSpec(**{k: v for k, v in resp.json().items() if k in names})
         ok = True
         for source in sources:
             ok = await _run_source(api, source, watch, delay, source_time_limit) and ok
