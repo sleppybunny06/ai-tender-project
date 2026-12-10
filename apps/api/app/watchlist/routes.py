@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,6 +74,17 @@ async def load_watchlist(session: AsyncSession, company_id: uuid.UUID) -> WatchS
     )
     for portal, ref in in_progress.all():
         spec.recheck.setdefault(portal, []).append(ref)
+    # Organisations seen before, so a keyword search keeps reading them (the portals' own list needs a captcha).
+    top_org = func.trim(func.split_part(Tender.organisation_chain, "||", 1))
+    orgs = await session.execute(
+        select(Tender.portal, top_org)
+        .where(Tender.company_id == company_id, Tender.portal.in_(NIC_PORTALS), Tender.organisation_chain.is_not(None))
+        .group_by(Tender.portal, top_org)
+        .order_by(Tender.portal, top_org)
+    )
+    for portal, org in orgs.all():
+        if org:
+            spec.nic_known_orgs.setdefault(portal, []).append(org)
     return spec
 
 

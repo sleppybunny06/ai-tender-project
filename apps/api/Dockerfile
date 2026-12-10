@@ -1,10 +1,13 @@
 FROM python:3.11-slim
 
+# OCR_ENGINE: RapidOCR peaks near 380 MB per page on top of the app, too much for Render's 512 MB
+# instances, so the image reads scans with Tesseract. A 1 GB+ host can set OCR_ENGINE=rapid.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    RUN_MIGRATIONS=true
+    RUN_MIGRATIONS=true \
+    OCR_ENGINE=tesseract
 
 WORKDIR /app
 

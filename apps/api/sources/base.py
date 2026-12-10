@@ -40,6 +40,9 @@ class WatchSpec:
     keywords: list[str] = field(default_factory=list)
     gem_categories: list[str] = field(default_factory=list)
     nic_orgs: dict[str, list[str]] = field(default_factory=dict)
+    # portal -> top-level organisations of NIC tenders already stored. The portals' organisation list is behind a
+    # captcha, so these (with a bundled list) are the organisations a keyword search reads.
+    nic_known_orgs: dict[str, list[str]] = field(default_factory=dict)
     # portal -> refs of open tenders the team is working on; fetchers re-read these every run
     # so corrigenda and date extensions are seen even when nothing else changed.
     recheck: dict[str, list[str]] = field(default_factory=dict)

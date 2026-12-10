@@ -36,7 +36,7 @@ def _records(n, portal="cppp"):
 
 def _mock_api(router, known=None):
     router.get(f"{API}/ingest/watchlist").respond(
-        200, json={"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {"cppp": ["AIIMS New Delhi"]}}
+        200, json={"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {"cppp": ["AIIMS New Delhi"]}, "added_later": 1}
     )
     router.get(f"{API}/ingest/known-refs").respond(200, json=known or {})
     return router.post(f"{API}/ingest/tenders").respond(200, json={"created": 1, "updated": 0})
@@ -57,6 +57,7 @@ async def test_runner_posts_batches_of_100(monkeypatch):
     assert all(c.request.headers["X-Runner-Token"] == "tok" for c in ingest.calls)
     watch, known = fetcher.calls[0]
     assert watch.nic_orgs == {"cppp": ["AIIMS New Delhi"]}
+    # A field this runner doesn't know ("added_later") is ignored rather than crashing an older runner.
     assert known == {"2026_X_1": datetime(2026, 12, 1, 11, 0, tzinfo=IST)}
 
 
@@ -154,7 +155,7 @@ async def test_ingest_watchlist_endpoint(client, member_user, auth_headers):
     await client.post("/watchlist", headers=auth_headers(member_user), json={"kind": "keyword", "value": "laptop"})
     assert (await client.get("/ingest/watchlist")).status_code == 401
     resp = await client.get("/ingest/watchlist", headers={"X-Runner-Token": "test-runner-token"})
-    assert resp.json() == {"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {}, "recheck": {}}
+    assert resp.json() == {"keywords": ["laptop"], "gem_categories": [], "nic_orgs": {}, "nic_known_orgs": {}, "recheck": {}}
 
 
 async def test_ingest_error_records_failed_run(client, session):
