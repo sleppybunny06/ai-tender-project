@@ -171,7 +171,8 @@ def parse_detail(data: dict) -> dict:
         "title": _clean(details.get("tenderTitle")) or _clean(work.get("tenderTitle")),
         "work_description": _clean(work.get("workDescription")),
         "organisation_chain": _clean(details.get("orgChain")),
-        "value_inr": parse_inr(work.get("tenderValue")),
+        # A hidden value comes as "0" or with showTenderValue "false": not given, rather than zero rupees.
+        "value_inr": (parse_inr(work.get("tenderValue")) or None) if str(work.get("showTenderValue")).lower() != "false" else None,
         "emd_inr": parse_inr(emd.get("emdAmount")),
         "emd_exempt": _yes_no(emd.get("emdExemptionAllowed")),
         "tender_fee_inr": parse_inr(fee.get("tenderFee")),

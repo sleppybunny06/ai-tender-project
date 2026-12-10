@@ -166,6 +166,15 @@ def test_parse_detail():
     assert "pre_bid_meeting" not in d["extra"]  # "NA" on the portal
 
 
+def test_a_hidden_tender_value_is_not_given_rather_than_zero():
+    zero = copy.deepcopy(DETAIL)
+    zero["tenderOtherInfo"]["tenderWorkItemDetails"]["tenderValue"] = "0"
+    assert parse_detail(zero)["value_inr"] is None
+    hidden = copy.deepcopy(DETAIL)
+    hidden["tenderOtherInfo"]["tenderWorkItemDetails"]["showTenderValue"] = "false"
+    assert parse_detail(hidden)["value_inr"] is None
+
+
 def test_parse_detail_tolerates_missing_parts():
     d = parse_detail({"tenderDetails": {"tenderId": "2026_X_1"}})
     assert d["tender_id"] == "2026_X_1"
