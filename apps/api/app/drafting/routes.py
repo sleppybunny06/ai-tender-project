@@ -197,20 +197,20 @@ def _form_markup(title: str, filled: str, filename: str | None, page: int | None
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
 
 
-async def _create_from_template(session, user, tender: Tender | None, key: str, ctx) -> BidDocument:
+async def _create_from_template(session, company_id: uuid.UUID, user_id: uuid.UUID | None, tender: Tender | None, key: str, ctx) -> BidDocument:
     template = BY_KEY.get(key)
     if template is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "template not found")
     body, missing = fill_template(template.body, ctx)
     doc = BidDocument(
-        company_id=user.company_id, tender_id=tender.id if tender else None, template_key=key, source="template",
-        title=template.title, body=body, missing=missing, created_by=user.id,
+        company_id=company_id, tender_id=tender.id if tender else None, template_key=key, source="template",
+        title=template.title, body=body, missing=missing, created_by=user_id,
     )
     session.add(doc)
     return doc
 
 
-async def _create_from_form(session, store, user, tender: Tender, item: ExtractedItem, forms, ctx) -> tuple[BidDocument, str | None]:
+async def _create_from_form(session, store, company_id: uuid.UUID, user_id: uuid.UUID | None, tender: Tender, item: ExtractedItem, forms, ctx) -> tuple[BidDocument, str | None]:
     text, filename = await _form_text(session, store, item, forms)
     title = (item.text or "Tender form").strip()[:200]
     note = None
@@ -218,8 +218,8 @@ async def _create_from_form(session, store, user, tender: Tender, item: Extracte
         try:
             filled = await fill_form_with_ai(title, text, ctx)
             doc = BidDocument(
-                company_id=user.company_id, tender_id=tender.id, source="ai", title=filled.title.strip()[:300] or title,
-                body=filled.body, missing=filled.missing[:30], extracted_item_id=item.id, created_by=user.id,
+                company_id=company_id, tender_id=tender.id, source="ai", title=filled.title.strip()[:300] or title,
+                body=filled.body, missing=filled.missing[:30], extracted_item_id=item.id, created_by=user_id,
             )
             session.add(doc)
             return doc, None
@@ -228,8 +228,8 @@ async def _create_from_form(session, store, user, tender: Tender, item: Extracte
     filled_text, _ = fill_form_text(text, ctx)
     body = _form_markup(title, filled_text, filename, item.page)
     doc = BidDocument(
-        company_id=user.company_id, tender_id=tender.id, source="tender_form", title=title, body=body,
-        missing=[], extracted_item_id=item.id, created_by=user.id,
+        company_id=company_id, tender_id=tender.id, source="tender_form", title=title, body=body,
+        missing=[], extracted_item_id=item.id, created_by=user_id,
     )
     session.add(doc)
     return doc, note
@@ -273,13 +273,13 @@ async def create_bid_document(tender_id: uuid.UUID, body: CreateIn, user: Curren
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "give either template_key or extracted_item_id")
     ctx = build_context(await _profile(session, user.company_id), tender)
     if body.template_key:
-        doc = await _create_from_template(session, user, tender, body.template_key, ctx)
+        doc = await _create_from_template(session, user.company_id, user.id, tender, body.template_key, ctx)
     else:
         forms, _ = await _tender_texts(session, tender)
         item = next((f for f in forms if f.id == body.extracted_item_id), None)
         if item is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "form not found in this tender")
-        doc, _ = await _create_from_form(session, store, user, tender, item, forms, ctx)
+        doc, _ = await _create_from_form(session, store, user.company_id, user.id, tender, item, forms, ctx)
     await session.flush()
     await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.created",
                        entity_type="bid_document", entity_id=doc.id, details={"tender_id": str(tender.id), "source": doc.source})
@@ -288,27 +288,35 @@ async def create_bid_document(tender_id: uuid.UUID, body: CreateIn, user: Curren
     return _out(doc)
 
 
-@router.post("/tenders/{tender_id}/bid-documents/prepare", response_model=BidDocumentsOut)
-async def prepare_all(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentsOut:
-    """Draft every suggested template and every form of the tender that isn't drafted yet."""
-    tender = await tender_or_404(session, user.company_id, tender_id)
-    drafts = await _drafts(session, user.company_id, tender.id)
+async def prepare_bid_documents(session: AsyncSession, store: FileStore, tender: Tender, user_id: uuid.UUID | None) -> int:
+    """Draft every suggested template and every form of the tender that isn't drafted yet. Returns how many.
+    Drafts already there are left as they are. Flushes; the caller commits."""
+    drafts = await _drafts(session, tender.company_id, tender.id)
     forms, texts = await _tender_texts(session, tender)
-    ctx = build_context(await _profile(session, user.company_id), tender)
+    ctx = build_context(await _profile(session, tender.company_id), tender)
     have_templates = {d.template_key for d in drafts if d.template_key}
     have_forms = {d.extracted_item_id for d in drafts if d.extracted_item_id}
     created = 0
     for item in forms:
         if item.id not in have_forms:
-            await _create_from_form(session, store, user, tender, item, forms, ctx)
+            await _create_from_form(session, store, tender.company_id, user_id, tender, item, forms, ctx)
             created += 1
     for key, _ in suggest_templates(texts):
         if key not in have_templates and not _covered_by_forms(key, forms):
-            await _create_from_template(session, user, tender, key, ctx)
+            await _create_from_template(session, tender.company_id, user_id, tender, key, ctx)
             created += 1
     await session.flush()
-    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.prepared",
-                       entity_type="tender", entity_id=tender.id, details={"created": created})
+    if created:
+        await log_activity(session, company_id=tender.company_id, user_id=user_id, action="bid_document.prepared",
+                           entity_type="tender", entity_id=tender.id, details={"created": created, "automatic": user_id is None})
+    return created
+
+
+@router.post("/tenders/{tender_id}/bid-documents/prepare", response_model=BidDocumentsOut)
+async def prepare_all(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentsOut:
+    """Draft every suggested template and every form of the tender that isn't drafted yet."""
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    await prepare_bid_documents(session, store, tender, user.id)
     await session.commit()
     return await tender_bid_documents(tender_id, user, session, store)
 
@@ -324,7 +332,7 @@ async def create_standalone(body: CreateIn, user: CurrentUser, session: SessionD
     if not body.template_key:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "template_key is required")
     ctx = build_context(await _profile(session, user.company_id), None)
-    doc = await _create_from_template(session, user, None, body.template_key, ctx)
+    doc = await _create_from_template(session, user.company_id, user.id, None, body.template_key, ctx)
     await session.commit()
     await session.refresh(doc)
     return _out(doc)
@@ -361,7 +369,7 @@ async def refill_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: Ses
         item = next((f for f in forms if f.id == doc.extracted_item_id), None)
         if item is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "the tender form this was drafted from is no longer there")
-        fresh, _ = await _create_from_form(session, store, user, tender, item, forms, ctx)
+        fresh, _ = await _create_from_form(session, store, user.company_id, user.id, tender, item, forms, ctx)
         doc.body, doc.missing, doc.source = fresh.body, fresh.missing, fresh.source
         session.expunge(fresh)
     doc.status = "draft"
@@ -442,7 +450,8 @@ async def bid_pack(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep,
             readme.append(f"  {name}   (for: {entry.item.text[:90]})")
         missing = [e for e in checklist.entries if e.status == "missing"]
         if missing:
-            readme += ["", "STILL MISSING (not in the library):"] + [f"  - {e.item.text[:120]}" for e in missing]
+            readme += ["", "NOT IN THE LIBRARY (add the document, or check the drafted form named):"]
+            readme += [f"  - {e.item.text[:120]}" + (f"   -> drafted: {e.draft.title}" if e.draft else "") for e in missing]
         zf.writestr("README.txt", "\r\n".join(readme) + "\r\n")
     await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.pack_downloaded",
                        entity_type="tender", entity_id=tender.id, details={"forms": len(drafts), "documents": len(added)})

@@ -208,3 +208,33 @@ async def test_standalone_documents_and_other_companies(fclient, admin_user, aut
     assert (await fclient.get(f"/bid-documents/{doc['id']}", headers=h)).status_code == 404
     assert (await fclient.post("/bid-documents", headers=h, json={"template_key": "nope"})).status_code == 404
     assert uuid.UUID(doc["id"])
+
+
+async def test_reading_a_tender_drafts_its_bid_documents_by_itself(fclient, admin_user, auth_headers, session, company, store):
+    from sqlalchemy import select
+
+    from app.drafting.jobs import JOB_KIND_PREPARE, run_preparing
+    from app.jobs.runner import HANDLERS
+    from app.models import Job
+    from app.reading.pipeline import request_reading, run_reading
+
+    h = auth_headers(admin_user)
+    tender = await setup(fclient, h, session, company, store, with_form=False)
+    await attach(session, store, company, tender, "bid.pdf", make_pdf(
+        "Document required from seller: Bidder Turnover, Experience Criteria\nEMD Amount 25,000"))
+    analysis = await request_reading(session, tender, None, "manual")
+    await session.commit()
+    await run_reading(session, store, analysis.id)
+    jobs = (await session.scalars(select(Job).where(Job.kind == JOB_KIND_PREPARE))).all()
+    assert [j.payload for j in jobs] == [{"tender_id": str(tender.id)}]
+    assert JOB_KIND_PREPARE in HANDLERS
+
+    created = await run_preparing(session, store, tender.id)
+    assert created >= 5
+    body = (await fclient.get(f"/tenders/{tender.id}/bid-documents", headers=h)).json()
+    assert {d["template_key"] for d in body["drafts"]} >= {"covering_letter", "turnover_statement", "experience_statement"}
+    assert await run_preparing(session, store, tender.id) == 0  # nothing drafted twice
+
+    checklist = (await fclient.get(f"/tenders/{tender.id}/checklist", headers=h)).json()
+    turnover = next(e for e in checklist["entries"] if "turnover" in e["item"]["text"].lower())
+    assert turnover["status"] == "missing" and turnover["draft"]["title"] == "Annual turnover statement"

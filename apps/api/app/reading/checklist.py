@@ -10,9 +10,9 @@ from datetime import date, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ExtractedItem, LibraryDocument, Tender
+from app.models import BidDocument, ExtractedItem, LibraryDocument, Tender
 from app.reading.queries import filenames_for, item_out, live_items
-from app.reading.schemas import ChecklistCounts, ChecklistDocumentOut, ChecklistEntryOut, ChecklistOut
+from app.reading.schemas import ChecklistCounts, ChecklistDocumentOut, ChecklistDraftOut, ChecklistEntryOut, ChecklistOut
 from app.tenders.schemas import IST
 
 STOP_WORDS = frozenset(
@@ -39,6 +39,25 @@ def title_match(requirement_text: str, docs: list[LibraryDocument]) -> LibraryDo
         if score >= TITLE_MATCH_MIN and (best is None or (score, doc.created_at) > (best[0], best[1])):
             best = (score, doc.created_at, doc)
     return best[2] if best else None
+
+
+# Requirements a drafted form answers, by words in the requirement: GeM asks for "Bidder Turnover" and "Experience
+# Criteria"; the turnover statement and the statement of similar works are drafted for them.
+_DRAFT_FOR = (
+    ("turnover", "turnover_statement"), ("experience", "experience_statement"), ("similar work", "experience_statement"),
+    ("blacklist", "non_blacklisting"), ("debar", "non_blacklisting"), ("authori", "authorisation_letter"),
+    ("power of attorney", "authorisation_letter"), ("land border", "land_border"), ("make in india", "make_in_india"),
+    ("local content", "make_in_india"), ("undertaking", "genuineness"), ("declaration", "genuineness"),
+    ("bank", "bank_details"), ("litigation", "no_litigation"), ("exemption", "mse_emd_exemption"),
+)
+
+
+def drafted_for(requirement: str, drafts: dict) -> BidDocument | None:
+    text = requirement.lower()
+    for words, key in _DRAFT_FOR:
+        if words in text and key in drafts:
+            return drafts[key]
+    return None
 
 
 def _today() -> date:
@@ -73,6 +92,12 @@ async def build_checklist(session: AsyncSession, tender: Tender) -> ChecklistOut
         by_type.setdefault(doc.doc_type, []).append(doc)
     names = await filenames_for(session, tender)
     today = _today()
+    drafts = {
+        d.template_key: d
+        for d in await session.scalars(
+            select(BidDocument).where(BidDocument.tender_id == tender.id, BidDocument.removed_at.is_(None), BidDocument.template_key.is_not(None))
+        )
+    }
 
     entries = []
     for item in items:
@@ -98,10 +123,12 @@ async def build_checklist(session: AsyncSession, tender: Tender) -> ChecklistOut
                 years = {d.year.strip() for d in by_type.get(item.doc_type or "", []) if d.year and d.year.strip()}
                 if item.years_required > len(years):
                     warnings.append({"code": "years", "required": item.years_required, "available": len(years)})
+        draft = drafted_for(item.text, drafts) if status == "missing" else None
         entries.append(
             ChecklistEntryOut(
                 item=item_out(item, tender, names), status=status,
                 document=_document_out(document) if document else None, match=match, warnings=warnings,
+                draft=ChecklistDraftOut(id=draft.id, title=draft.title, status=draft.status) if draft else None,
             )
         )
     counts = {key: sum(e.status == key for e in entries) for key in ("present", "missing", "not_applicable", "will_arrange")}

@@ -157,7 +157,7 @@ _LABELS = {
 }
 _INCORPORATED = re.compile(r"(?:hereby\s+)?certif(?:y|ied)\s+that\s+(.{3,120}?)\s+is\s+incorporated", re.I | re.S)
 _NAME_NOISE = re.compile(r"^(?:m/?s\.?\s+)", re.I)
-_ADDRESS_STOP = re.compile(r"^(?:date\s+of|type\s+of|constitution|period\s+of|trade\s+name|particulars|approving|signature|\d+\.\s)", re.I)
+_ADDRESS_STOP = re.compile(r"^(?:date\s+of|type\s+of|constitution|period\s+of|trade\s+name|particulars|approving|signature|\d+\.(?:\s|$))", re.I)
 
 
 def _label_value(key: str, text: str) -> tuple[str, int, int] | None:

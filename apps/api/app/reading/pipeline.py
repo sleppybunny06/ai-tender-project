@@ -24,6 +24,7 @@ from app.ai.vectors import queue_indexing
 from app.config import Settings, get_settings
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
+from app.drafting.jobs import queue_preparing
 from app.models import DocumentText, ExtractedItem, StoredFile, Tender, TenderAnalysis, TenderFile
 from app.reading.annexures import Annexure, extract_annexures
 from app.reading.convert import PageText, clean_text, convert, render_png
@@ -552,4 +553,5 @@ async def _extract_and_finish(
         entity_type="tender", entity_id=tender.id, details={"analysis_id": str(analysis.id), **counts},
     )
     await queue_indexing(session, tender)  # chunk vectors for the assistant's search
+    await queue_preparing(session, tender)  # draft the bid documents the tender calls for
     await session.commit()

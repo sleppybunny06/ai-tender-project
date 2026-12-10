@@ -293,3 +293,27 @@ Email: accounts@jis.example.in
 def test_a_certifiers_email_is_not_the_companys():
     f = facts_of(ISO + "Further clarification may be obtained from info@certifier.example.com\n")
     assert "email" not in f
+
+
+async def test_a_better_document_replaces_what_the_app_filled_but_never_what_a_person_typed(fclient, admin_user, auth_headers, session, store):
+    h = auth_headers(admin_user)
+    epf = "EMPLOYEES' PROVIDENT FUND ORGANISATION\nEmail: director.personal@gmail.com\nName of Establishment: JIS PVT LTD\n"
+    first = await upload(fclient, h, epf, "epf.pdf")
+    await run_library_reading(session, store, uuid.UUID(first["id"]))
+    assert (await fclient.get("/company/profile", headers=h)).json()["email"] == "director.personal@gmail.com"
+
+    udyam = UDYAM_CERT + "EMAIL info@jis.example.in\n"
+    second = await upload(fclient, h, udyam, "udyam.pdf")
+    await run_library_reading(session, store, uuid.UUID(second["id"]))
+    profile = (await fclient.get("/company/profile", headers=h)).json()
+    assert profile["email"] == "info@jis.example.in"  # a company e-mail from a Udyam certificate wins
+    assert profile["filled_from"]["email"]["doc_type"] == "MSME/Udyam certificate"
+
+    # A person's own value stays, whatever document comes later.
+    await fclient.put("/company/profile", headers=h, json={**{k: v for k, v in profile.items() if k in (
+        "legal_name", "registered_address", "pan", "gstin", "cin", "udyam", "year_of_incorporation", "signatory_name",
+        "signatory_designation", "phone", "bank_account_name", "bank_account_number", "bank_ifsc", "bank_name_branch")},
+        "email": "tenders@jis.example.in"})
+    third = await upload(fclient, h, GST_CERT + "Email: gst.contact@jis.example.in\n", "gst.pdf")
+    await run_library_reading(session, store, uuid.UUID(third["id"]))
+    assert (await fclient.get("/company/profile", headers=h)).json()["email"] == "tenders@jis.example.in"

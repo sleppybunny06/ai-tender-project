@@ -14,6 +14,7 @@ from app.ai.vectors import JOB_KIND_INDEX, index_tender
 from app.config import get_settings
 from app.jobs.crawl import JOB_KIND_CRAWL, run_crawl
 from app.files.store import get_file_store
+from app.drafting.jobs import JOB_KIND_PREPARE, run_preparing
 from app.jobs.queue import claim_next, fail, finish
 from app.library.reading import JOB_KIND_LIBRARY_READ, run_library_reading
 from app.reading.pipeline import JOB_KIND_READ, run_reading
@@ -34,6 +35,10 @@ async def _library_read_handler(session: AsyncSession, payload: dict) -> None:
     await run_library_reading(session, get_file_store(), uuid.UUID(payload["library_document_id"]))
 
 
+async def _prepare_handler(session: AsyncSession, payload: dict) -> None:
+    await run_preparing(session, get_file_store(), uuid.UUID(payload["tender_id"]))
+
+
 async def _rank_handler(session: AsyncSession, payload: dict) -> None:
     await rank_new_tenders(session, uuid.UUID(payload["company_id"]))
 
@@ -52,6 +57,7 @@ HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
     JOB_KIND_RANK: _rank_handler,
     JOB_KIND_INDEX: _index_handler,
     JOB_KIND_LIBRARY_READ: _library_read_handler,
+    JOB_KIND_PREPARE: _prepare_handler,
 }
 
 

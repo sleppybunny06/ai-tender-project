@@ -80,11 +80,39 @@ async def _profile(session: AsyncSession, company_id: uuid.UUID) -> CompanyProfi
     return profile
 
 
-def _source(doc: LibraryDocument, fact: Fact) -> dict:
+# Which documents speak with most authority about the company, best first. A value the app filled itself (and nobody
+# edited since) gives way to the same field from a better document: the GST certificate's legal name over an EPF
+# letter's, a company e-mail over a personal one.
+AUTHORITY = (
+    "GST certificate", "Incorporation certificate", "MSME/Udyam certificate", "PAN card",
+    "Cancelled cheque or bank letter", "EPF registration", "ESI registration",
+)
+FREE_MAIL = ("gmail.", "yahoo.", "hotmail.", "outlook.", "rediffmail.", "ymail.", "live.", "icloud.")
+
+
+def _rank(doc_type: str | None, key: str, value) -> tuple[int, int]:
+    authority = AUTHORITY.index(doc_type) if doc_type in AUTHORITY else len(AUTHORITY)
+    personal = 1 if key == "email" and any(m in str(value).lower().split("@")[-1] for m in FREE_MAIL) else 0
+    return personal, authority
+
+
+def _source(doc: LibraryDocument, fact: Fact, value=None) -> dict:
     return {
         "library_document_id": str(doc.id), "title": doc.title, "doc_type": doc.doc_type,
         "page": fact.page, "quote": fact.quote, "via": fact.source, "at": _now().isoformat(),
+        "value": value if value is not None else fact.value,
     }
+
+
+def _replaceable(profile: CompanyProfile, filled_from: dict, key: str, doc: LibraryDocument, value) -> bool:
+    """An empty field, or one this app filled from a weaker document that nobody has edited since."""
+    current = getattr(profile, key)
+    if current in (None, ""):
+        return True
+    earlier = filled_from.get(key)
+    if not earlier or earlier.get("value") != current or current == value:
+        return False  # typed by a person, or already this value
+    return _rank(doc.doc_type, key, value) < _rank(earlier.get("doc_type"), key, current)
 
 
 async def apply_to_profile(session: AsyncSession, doc: LibraryDocument, facts: list[Fact]) -> list[str]:
@@ -95,10 +123,10 @@ async def apply_to_profile(session: AsyncSession, doc: LibraryDocument, facts: l
     for fact in facts:
         if fact.key in PROFILE_KEYS:
             value = clean_profile_value(fact.key, fact.value)
-            if value in (None, "") or getattr(profile, fact.key) not in (None, ""):
+            if value in (None, "") or not _replaceable(profile, filled_from, fact.key, doc, value):
                 continue
             setattr(profile, fact.key, value)
-            filled_from[fact.key] = _source(doc, fact)
+            filled_from[fact.key] = _source(doc, fact, value)
             filled.append(fact.key)
     turnover = list(profile.turnover or [])
     have = {row.get("year") for row in turnover}
@@ -108,7 +136,7 @@ async def apply_to_profile(session: AsyncSession, doc: LibraryDocument, facts: l
             if row and row["year"] not in have and len(turnover) < 10:
                 turnover.append(row)
                 have.add(row["year"])
-                filled_from[f"turnover:{row['year']}"] = _source(doc, fact)
+                filled_from[f"turnover:{row['year']}"] = _source(doc, fact, row["amount_inr"])
                 filled.append(f"turnover {row['year']}")
     if len(turnover) != len(profile.turnover or []):
         profile.turnover = sorted(turnover, key=lambda r: r["year"], reverse=True)

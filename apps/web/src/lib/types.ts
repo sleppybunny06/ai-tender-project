@@ -330,6 +330,8 @@ export interface ChecklistEntry {
   document: ChecklistDocument | null;
   match: "type" | "title" | "user" | null;
   warnings: ChecklistWarning[];
+  /** A bid document drafted for this requirement, e.g. the turnover statement for "Bidder turnover". */
+  draft?: { id: string; title: string; status: string } | null;
 }
 
 export interface Checklist {

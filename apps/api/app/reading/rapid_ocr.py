@@ -37,4 +37,6 @@ def read_png(path: str, max_side: int) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(read_png(sys.argv[1], int(sys.argv[2])), ensure_ascii=False))
+    # ASCII-only JSON: the text can be Hindi, and a Windows console encoding (cp1252) can't print it,
+    # which used to crash the child on the office PC. The parent's json.loads turns the escapes back.
+    print(json.dumps(read_png(sys.argv[1], int(sys.argv[2]))))
