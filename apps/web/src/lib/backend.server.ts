@@ -16,7 +16,7 @@ const TIMEOUT_MS = 60_000; // free hosts take tens of seconds to wake
 const AI_TIMEOUT_MS = 300_000; // a chat turn or bid assessment reads documents and can run minutes
 const BLOCKED_PREFIXES = new Set(["ingest", "jobs", "diag"]); // shared-token endpoints, never browser-facing
 // Token endpoints are only used server-side by login/refresh here; via the proxy they'd hand tokens to browser JS.
-const BLOCKED_PATHS = new Set(["auth/login", "auth/refresh"]);
+const BLOCKED_PATHS = new Set(["auth/login", "auth/refresh", "auth/google"]);
 const REFRESH_REFUSED = new Set([400, 401, 403, 422]);
 const FORWARDED_HEADERS = ["content-type", "accept"];
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -73,6 +73,37 @@ export function csrfCheck(req: NextRequest): NextResponse | null {
     return detail(403, "missing X-Requested-With");
   }
   return null;
+}
+
+/** Exchange credentials (a password, or a Google ID token) at a backend token endpoint for the
+ *  session cookies. Every login reaches the backend from the Worker's IP, so pass the visitor's IP:
+ *  the backend's per-IP rate limit then applies per person, not to the whole team at once. */
+export async function loginVia(req: NextRequest, backendPath: "auth/login" | "auth/google"): Promise<NextResponse> {
+  const blocked = csrfCheck(req);
+  if (blocked) return blocked;
+  let res: Response;
+  try {
+    res = await fetch(backendUrl(backendPath), {
+      method: "POST",
+      headers: { "content-type": "application/json", ...clientIpHeaders(req) },
+      body: await req.text(),
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    logUnreachable(backendPath === "auth/login" ? "login" : "google login", err);
+    return detail(502, UNREACHABLE);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ detail: "login failed" }));
+    const headers: Record<string, string> = {};
+    const retryAfter = res.headers.get("retry-after");
+    if (retryAfter) headers["retry-after"] = retryAfter;
+    return NextResponse.json(body, { status: res.status, headers });
+  }
+  const out = NextResponse.json({ ok: true });
+  setSessionCookies(out, await res.json());
+  return out;
 }
 
 async function backendFetch(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {

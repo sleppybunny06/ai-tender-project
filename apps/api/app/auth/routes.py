@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from collections.abc import Callable
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
@@ -10,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.activity import log_activity
 from app.auth.deps import AdminUser, CurrentUser, SessionDep
+from app.auth.google import GoogleNotAllowed, GoogleTokenInvalid, get_google_verifier
 from app.auth.ratelimit import login_limiter
 from app.auth.security import (
     DUMMY_HASH,
@@ -32,6 +34,13 @@ BAD_LOGIN = "incorrect email or password"
 class LoginIn(BaseModel):
     email: str
     password: str
+
+
+class GoogleLoginIn(BaseModel):
+    id_token: str = Field(min_length=1, max_length=8000)
+
+
+NOT_INVITED = "not_invited"
 
 
 class RefreshIn(BaseModel):
@@ -78,6 +87,41 @@ async def login(body: LoginIn, request: Request, session: SessionDep) -> TokenPa
     if user is None or not user.is_active or not ok:
         login_limiter.record_failure(email, ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, BAD_LOGIN)
+    return create_tokens(user.id, user.token_version)
+
+
+@router.post("/auth/google", response_model=TokenPair)
+async def google_login(
+    body: GoogleLoginIn,
+    request: Request,
+    session: SessionDep,
+    verify: Annotated[Callable[[str], str], Depends(get_google_verifier)],
+) -> TokenPair:
+    """Sign in with a Firebase ID token from the Google popup. Only an existing, active user whose
+    email matches the verified Google account gets tokens; nobody is created here."""
+    ip = client_ip(request.scope)
+
+    def too_many(email: str) -> None:
+        wait = login_limiter.retry_after(email, ip)
+        if wait is not None:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "too many login attempts", headers={"Retry-After": str(wait)}
+            )
+
+    too_many("")
+    try:
+        email = await run_in_threadpool(verify, body.id_token)
+    except GoogleTokenInvalid:
+        login_limiter.record_failure("", ip)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid google session") from None
+    except GoogleNotAllowed:
+        login_limiter.record_failure("", ip)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, NOT_INVITED) from None
+    too_many(email)
+    user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    if user is None or not user.is_active:
+        login_limiter.record_failure(email, ip)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, NOT_INVITED)
     return create_tokens(user.id, user.token_version)
 
 

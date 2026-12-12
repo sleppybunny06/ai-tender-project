@@ -77,6 +77,33 @@ Jharkhand takes about 70 requests and 2–3 minutes per run (measured 2026-11-24
 matches). CPPP has about 250 organisations, so allow about 15 minutes. Organisations on
 the watch list contribute all their tenders, whatever the keywords say.
 
+## Sign in with Google (Firebase)
+
+Password login always works. On top of it, people an admin has added under Users can sign in with
+the Google account that has the same email. Firebase only confirms who the Google account belongs
+to; the session is the app's own, so locking a user out or signing everyone out works as before.
+A Google account whose email isn't a user is refused ("isn't set up for Tender Desk").
+
+1. **Firebase project.** Firebase console → Add project (or `firebase projects:create`), then add a
+   Web app (`firebase apps:create WEB "Tender Desk web"`) and read its config
+   (`firebase apps:sdkconfig WEB <app id>`).
+2. **Google provider.** Authentication → Sign-in method → Google → Enable, pick the support email,
+   Save. Firebase creates the Google OAuth client itself.
+3. **Authorized domains.** Authentication → Settings → Authorized domains → add the web app's host
+   (`tender-app.tender-desk.workers.dev`). `localhost` is there already.
+4. **Backend (Render):** `FIREBASE_PROJECT_ID` = the project id. Empty turns `/auth/google` off (503).
+5. **Web app:** the four public values go in `apps/web/.env.production` (git-ignored) before
+   `npm run deploy`. They are build-time values, public by design. Without them the button is hidden.
+
+   ```
+   NEXT_PUBLIC_FIREBASE_API_KEY=<apiKey>
+   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=<project id>.firebaseapp.com
+   NEXT_PUBLIC_FIREBASE_PROJECT_ID=<project id>
+   NEXT_PUBLIC_FIREBASE_APP_ID=<appId>
+   ```
+
+**In use (2026-12-12):** Firebase project `tender-desk-7126`, owned by the developer's Google account.
+
 ### Railway
 
 New project → Deploy from GitHub repo → set the service root to `apps/api`
