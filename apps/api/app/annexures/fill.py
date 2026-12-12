@@ -205,7 +205,7 @@ def review_lines(a: Annexure, doc: BidDocument) -> list[str]:
             have = item.get("library_title")
             want = item.get("doc_type") or item.get("label")
             if have and not item.get("expired"):
-                lines.append(f"Enclose: {have}")
+                lines.append(f"Enclose: {want}" + (f" (Library: {have})" if have.strip().lower() != str(want).strip().lower() else ""))
             elif have:
                 lines.append(f"Enclose: {want} (the Library copy has expired: upload a current one)")
             else:
