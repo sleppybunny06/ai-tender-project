@@ -23,8 +23,9 @@ from app.ai.client import AiError, ai_enabled
 from app.company.schemas import CompanyProfileIn, TurnoverYear
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
-from app.library.ai_facts import read_facts_with_ai
+from app.library.ai_facts import read_facts_with_ai, read_lists_with_ai
 from app.library.facts import PROFILE_KEYS, Fact, read_facts
+from app.library.lists import LIST_DOC_TYPES, store_list_suggestions
 from app.models import CompanyProfile, LibraryDocument, StoredFile
 from app.reading.pipeline import text_of
 from app.reading.texts import load_pages
@@ -188,6 +189,17 @@ async def run_library_reading(session: AsyncSession, store: FileStore, doc_id: u
                 notes.append(f"AI reading was skipped ({exc}); details were found by the rules alone.")
         doc_changed = _fill_document(doc, facts)
         filled = await apply_to_profile(session, doc, facts)
+        found_lists: list[str] = []
+        if used_ai and doc.doc_type in LIST_DOC_TYPES:
+            try:
+                directors, works = await read_lists_with_ai(pages, doc.doc_type)
+                await store_list_suggestions(session, doc, directors, works)
+                if works:
+                    found_lists.append(f"{len(works)} past work{'s' if len(works) != 1 else ''}")
+                if directors:
+                    found_lists.append(f"{len(directors)} director{'s' if len(directors) != 1 else ''}")
+            except AiError as exc:
+                notes.append(f"Directors and past works were not read ({exc}).")
         doc.facts = {"items": [f.as_json() for f in facts], "read_at": _now().isoformat(), "ai": used_ai}
         if not any(p.text.strip() for p in pages):
             notes.append("No text could be read from this file.")
@@ -196,6 +208,8 @@ async def run_library_reading(session: AsyncSession, store: FileStore, doc_id: u
             summary.append(f"Filled {len(filled)} profile detail{'s' if len(filled) != 1 else ''}.")
         if doc_changed:
             summary.append("Set this document's " + ", ".join(doc_changed) + ".")
+        if found_lists:
+            summary.append("Found " + " and ".join(found_lists) + " (see the Company page).")
         doc.read_status = "done"
         doc.read_message = " ".join(summary + notes) or "No new company details found."
         await log_activity(

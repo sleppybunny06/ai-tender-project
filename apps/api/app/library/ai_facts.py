@@ -24,7 +24,8 @@ assert set(AiKey.__args__) == set(PROFILE_KEYS) | {"valid_from", "valid_until"}
 DocType = Literal[
     "GST certificate", "PAN card", "Incorporation certificate", "MSME/Udyam certificate", "ISO certificate",
     "Audited balance sheet", "CA turnover certificate", "Experience certificate", "Work order", "Power of attorney",
-    "EPF registration", "ESI registration", "Labour licence", "Cancelled cheque or bank letter", "Other",
+    "EPF registration", "ESI registration", "Labour licence", "Cancelled cheque or bank letter",
+    "Company profile", "Director details", "Other",
 ]
 
 SYSTEM = """You read one document belonging to an Indian company (a registration certificate, licence, PAN, bank \
@@ -82,3 +83,63 @@ async def read_facts_with_ai(pages: list[PageText]) -> list[Fact]:
             facts.append(Fact(key=f"turnover:{row.financial_year.strip()}", value=row.amount_inr.strip(), page=row.page,
                               quote=row.quote[:200], source="ai"))
     return facts
+
+
+LISTS_SYSTEM = """You read one document belonging to an Indian company bidding in government tenders: a director \
+list or company profile, an incorporation certificate, a work order, or a completion / experience certificate. \
+The company will reuse the details in tender forms, so accuracy matters more than completeness.
+
+The document is given as <page n=".."> blocks. Pages read by OCR can have broken lines and misread characters.
+
+Return:
+- directors: each director, partner or proprietor of the company named in the document: name, designation, din \
+(8 digits), pan, address, share_percent. Not the client's or the issuing authority's officers.
+- works: each piece of work the company was ordered or completed for a client: client (the organisation that \
+ordered it), work (the name or scope of the work, as written), order_no, order_date and completion_date \
+(YYYY-MM-DD), order_value_inr and completed_value_inr (rupees as written), status ("completed" or "ongoing", only \
+if stated).
+
+For every entry give the page and `quote`: the shortest exact passage from that page (copied character for \
+character, at most 200 characters) that shows it. Leave out anything the document doesn't state. Never guess."""
+
+
+class AiDirector(BaseModel):
+    name: str
+    designation: str | None = None
+    din: str | None = None
+    pan: str | None = None
+    address: str | None = None
+    share_percent: str | None = None
+    page: int
+    quote: str
+
+
+class AiWork(BaseModel):
+    client: str
+    work: str
+    order_no: str | None = None
+    order_date: str | None = None
+    completion_date: str | None = None
+    order_value_inr: str | None = None
+    completed_value_inr: str | None = None
+    status: Literal["completed", "ongoing"] | None = None
+    page: int
+    quote: str
+
+
+class AiLists(BaseModel):
+    directors: list[AiDirector]
+    works: list[AiWork]
+
+
+async def read_lists_with_ai(pages: list[PageText], doc_type: str) -> tuple[list[dict], list[dict]]:
+    """Directors and past works in one document, each kept only if its quote is on its page."""
+    text, _ = documents_content([("document", pages)], MAX_CHARS)
+    answer = await structured(
+        LISTS_SYSTEM,
+        [{"type": "text", "text": text}, {"type": "text", "text": f"This document is a {doc_type}. Read it."}],
+        AiLists, effort="medium",
+    )
+    directors = [d.model_dump() for d in answer.directors if d.name.strip() and quote_found(d.quote, pages, d.page)]
+    works = [w.model_dump() for w in answer.works if w.client.strip() and quote_found(w.quote, pages, w.page)]
+    return directors, works
