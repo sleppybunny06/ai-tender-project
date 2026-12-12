@@ -1,6 +1,7 @@
-# Sign in with Google (through Supabase Auth): design
+# Sign in with Google (through Firebase Authentication): design
 
-Date: 2026-12-12. Size: small feature. Approved in conversation as option (c).
+Date: 2026-12-12. Size: small feature. Approved in conversation as option (c); identity provider
+changed from Supabase Auth to Firebase Authentication at the user's request the same day.
 
 ## Intent
 
@@ -19,7 +20,7 @@ stays for everyone (option c), so nobody is locked out while the team moves over
 ## Non-goals
 
 - Public sign-up, or creating users from a Google sign-in.
-- Replacing the app's sessions with Supabase sessions. Supabase only answers "this person controls
+- Replacing the app's sessions with Firebase sessions. Firebase only answers "this person controls
   this Google account".
 - Google sign-in for the Chrome extension (it keeps its own email and password sign-in).
 - Restricting to one email domain (possible later as a setting).
@@ -27,54 +28,47 @@ stays for everyone (option c), so nobody is locked out while the team moves over
 ## Anti-goals
 
 - Anyone with any Google account getting in. The match against existing active users is the gate.
-- Supabase or Google tokens reaching browser JavaScript, or the backend trusting a token it has not
-  verified with Supabase.
+- The backend trusting a token it has not verified (signature, audience, issuer, expiry).
+- A Firebase session lingering in the browser: it is signed out as soon as the app session exists.
 
 ## Approaches considered
 
-1. **Supabase as the Google identity check, the app keeps its own sessions** (picked). The Worker runs
-   Supabase's PKCE flow server-side, then hands the Supabase access token to a new backend endpoint
-   that asks Supabase who it belongs to and issues the app's normal tokens. Smallest change; every
-   existing session rule keeps working.
-2. Supabase sessions everywhere (backend verifies Supabase JWTs on every request). Bigger change,
-   loses `token_version` revocation and the existing refresh logic, and needs a second user table sync.
-3. Google OAuth directly, without Supabase. Works, but the user asked for Supabase, and Supabase
-   already holds the project's database and files.
+1. **Firebase as the Google identity check, the app keeps its own sessions** (picked). The login page
+   uses the Firebase JS SDK's Google popup, gets a Firebase ID token, and posts it once to the
+   Worker, which forwards it to a new backend endpoint. The backend verifies the token against
+   Google's public keys and issues the app's normal tokens. Turning on Google in Firebase creates the
+   Google OAuth client automatically, and verification needs no secret.
+2. Supabase Auth as the identity check (the first version of this design). Equivalent shape, but needs
+   a Google Cloud OAuth client made by hand and a server-side PKCE flow. Dropped at the user's request.
+3. Firebase sessions everywhere. Loses `token_version` revocation and the existing refresh logic.
 
 ## Design
 
-Flow (all redirects, no JavaScript SDK in the browser):
-
-1. Login page: **Sign in with Google** links to `GET /api/auth/google` on the Worker.
-2. `/api/auth/google` makes a PKCE code verifier, stores it in a short-lived httpOnly cookie
-   (`ta_pkce`, 10 minutes, path `/api/auth/google`), and redirects to
-   `{SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=<site>/api/auth/google/callback&code_challenge=<S256>&code_challenge_method=s256`.
-3. Google, then Supabase, redirect to `/api/auth/google/callback?code=...`.
-4. The callback exchanges the code: `POST {SUPABASE_URL}/auth/v1/token?grant_type=pkce` with
-   `{auth_code, code_verifier}` and the project's publishable key. It clears `ta_pkce`.
-5. The callback calls the backend `POST /auth/google` with `{access_token}` (plus the client-IP
-   headers, like password login). The proxy refuses `auth/google` from the browser, like `auth/login`.
-6. The backend verifies the token by calling Supabase `GET {SUPABASE_URL}/auth/v1/user` (Supabase
-   checks the signature and expiry; works with either JWT signing-key type). It requires the user's
-   Google identity and a confirmed email, looks up an active `User` by that email, and returns the
-   usual `TokenPair`. Unknown email, inactive user or unverified email: 403 with a plain message.
-   Failed attempts count toward the existing per-email and per-IP login limits.
-7. The callback sets the session cookies and redirects to `/dashboard`; on any failure it redirects
-   to `/login?error=<code>` and the login page shows a plain sentence (not invited, cancelled,
-   server asleep, Google login not set up).
+1. Login page: **Sign in with Google** calls `signInWithPopup(auth, new GoogleAuthProvider())` with
+   the project's public web config, takes `user.getIdToken()`, and posts `{id_token}` to the Worker's
+   `POST /api/auth/google` (with the CSRF header, like password login). It then calls `signOut(auth)`.
+2. The Worker forwards to the backend `POST /auth/google` with the client-IP headers, exactly like
+   `/api/auth/login`, and on success sets the same session cookies. The proxy refuses `auth/google`
+   from the browser, like `auth/login`.
+3. The backend verifies the ID token: RS256 signature against Google's keys
+   (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`,
+   cached), `aud` = Firebase project id, `iss` = `https://securetoken.google.com/<project id>`,
+   not expired, `email_verified` true, `firebase.sign_in_provider` = `google.com`. It looks up an
+   active `User` by email and returns the usual `TokenPair`. Unknown email, inactive user, unverified
+   email or another provider: 403 `not_invited`. A bad token: 401. Failed attempts count toward the
+   existing per-email and per-IP login limits.
+4. The login page shows a plain sentence for each failure (not invited, popup closed, server asleep,
+   too many attempts) and otherwise goes to the page the user was heading for.
 
 Settings:
 
-- Backend: uses the existing `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (already set on Render).
-  `GOOGLE_LOGIN_ENABLED` is implied by `SUPABASE_URL` being set.
-- Worker: `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (Worker secrets). Without them the Google
-  button is hidden.
-- Supabase: Google provider on, with the Google client id and secret; redirect allow-list includes
-  `https://tender-app.tender-desk.workers.dev/api/auth/google/callback` and the local dev URL.
-- Google Cloud: an OAuth client (Web application) whose redirect URI is
-  `https://<project-ref>.supabase.co/auth/v1/callback`. Created by the user in their Google account.
+- Backend: `FIREBASE_PROJECT_ID` (`tender-desk-7126`). Empty: `/auth/google` answers 503.
+- Web: the Firebase web config (`apiKey`, `authDomain`, `projectId`, `appId`) as
+  `NEXT_PUBLIC_FIREBASE_*` build variables. These are public by design. Empty: no Google button.
+- Firebase: Google provider enabled; `tender-app.tender-desk.workers.dev` (and `localhost`) in
+  Authentication → Settings → Authorized domains.
 
 ## Left to the builder
 
-- Error code names and wording; tests for the backend endpoint (Supabase mocked with httpx's mock
-  transport) and the Worker routes; the docs section in `docs/deploy.md`.
+- Error wording within the table in the plan; tests for the backend endpoint (keys and tokens made
+  in the test with a throwaway RSA key) and the Worker route; the docs section in `docs/deploy.md`.
