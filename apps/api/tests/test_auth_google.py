@@ -92,6 +92,31 @@ def test_unverified_or_other_provider_is_403():
         verify(make_token(email=""))
 
 
+# --- rate limiting before the email is known ---------------------------------------------------
+
+
+def test_junk_tokens_from_one_ip_do_not_block_other_ips():
+    """Failures recorded before the email is known must not land in one email bucket shared by
+    everyone: five junk tokens from one address would lock Google sign-in for the whole team."""
+    from app.auth.ratelimit import LoginLimiter
+
+    limiter = LoginLimiter()
+    for ip in ("203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4", "203.0.113.5"):
+        limiter.record_failure("", ip)
+    assert limiter.retry_after("", "198.51.100.7") is None
+    assert limiter.retry_after("member@example.com", "198.51.100.7") is None
+
+
+def test_unknown_email_failures_still_count_per_ip():
+    from app.auth.ratelimit import LoginLimiter
+
+    limiter = LoginLimiter()
+    for _ in range(20):
+        limiter.record_failure("", "203.0.113.1")
+    assert limiter.retry_after("", "203.0.113.1") is not None
+    assert limiter.retry_after("", "198.51.100.7") is None
+
+
 # --- POST /auth/google -----------------------------------------------------------------------
 
 

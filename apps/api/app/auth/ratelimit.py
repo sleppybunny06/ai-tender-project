@@ -20,11 +20,20 @@ class LoginLimiter:
             hits.popleft()
         return hits
 
+    @staticmethod
+    def _keys(email: str, ip: str) -> list[tuple[str, str]]:
+        # An empty email (not known yet, e.g. before a Google token is verified) is not a key: one
+        # bucket shared by every caller would let anyone lock everyone out. Only the IP counts then.
+        keys = [("ip", ip)]
+        if email:
+            keys.append(("email", email))
+        return keys
+
     def retry_after(self, email: str, ip: str) -> int | None:
         """Seconds to wait if either key is over its limit, else None."""
         now = time.monotonic()
         waits = []
-        for kind, value in (("email", email), ("ip", ip)):
+        for kind, value in self._keys(email, ip):
             hits = self._recent((kind, value), now)
             if len(hits) >= self.limits[kind]:
                 waits.append(self.window - (now - hits[0]))
@@ -32,7 +41,7 @@ class LoginLimiter:
 
     def record_failure(self, email: str, ip: str) -> None:
         now = time.monotonic()
-        for kind, value in (("email", email), ("ip", ip)):
+        for kind, value in self._keys(email, ip):
             self._recent((kind, value), now).append(now)
 
     def reset(self) -> None:
