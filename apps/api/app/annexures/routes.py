@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
@@ -20,7 +20,7 @@ from app.config import get_settings
 from app.files.routes import StoreDep
 from app.files.service import UploadRejected, clean_filename, extension, ingest_upload
 from app.files.store import FileStoreError
-from app.models import Annexure, CompanyProfile, ExtractedItem, LibraryDocument
+from app.models import Annexure, BidDocument, CompanyProfile, ExtractedItem, LibraryDocument
 from app.reading.queries import tender_or_404
 
 router = APIRouter(tags=["annexures"])
@@ -129,7 +129,13 @@ async def get_annexure(annexure_id: uuid.UUID, user: CurrentUser, session: Sessi
 @router.delete("/annexures/{annexure_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_annexure(annexure_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> Response:
     a = await annexure_or_404(session, user.company_id, annexure_id)
-    a.removed_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    children = (await session.scalars(select(Annexure).where(Annexure.parent_id == a.id, Annexure.removed_at.is_(None)))).all()
+    for gone in [a, *children]:  # with its filled document, so the bid pack no longer carries it
+        gone.removed_at = now
+        doc = await session.get(BidDocument, gone.bid_document_id) if gone.bid_document_id else None
+        if doc is not None and doc.removed_at is None:
+            doc.removed_at = now
     await log_activity(session, company_id=user.company_id, user_id=user.id, action="annexure.removed",
                        entity_type="annexure", entity_id=a.id, details={})
     await session.commit()
@@ -139,6 +145,7 @@ async def remove_annexure(annexure_id: uuid.UUID, user: CurrentUser, session: Se
 @router.post("/annexures/{annexure_id}/rerun", response_model=AnnexureOut, status_code=status.HTTP_202_ACCEPTED)
 async def rerun_annexure(annexure_id: uuid.UUID, body: RerunIn, user: CurrentUser, session: SessionDep) -> AnnexureOut:
     a = await annexure_or_404(session, user.company_id, annexure_id)
+    await _refuse_split_parent(session, a)
     await request_processing(session, a, body.from_step)
     await session.commit()
     await session.refresh(a)
@@ -152,18 +159,30 @@ async def cron_annexure_checks(session: SessionDep) -> dict:
     return await check_unfinished(session)
 
 
-STALE_MESSAGE = "Changed — fill again"
-
-
 def _mark_stale(a: Annexure, from_step: str) -> None:
     """Steps from `from_step` on wait for the person to fill again; the tracker says why."""
     steps.reset_from(a, from_step)
-    steps._set(a, from_step, message=STALE_MESSAGE)
+    steps.mark_stale(a, from_step)
+
+
+def _refuse_while_running(a: Annexure) -> None:
+    """The running step writes the whole annexure when it finishes, so a change now would be lost."""
+    if any(steps.state(a, name) == "running" for name in steps.STEPS):
+        raise HTTPException(status.HTTP_409_CONFLICT, "A step is running: wait for it to finish, then make the change.")
+
+
+async def _refuse_split_parent(session: AsyncSession, a: Annexure) -> None:
+    children = await session.scalar(
+        select(func.count()).select_from(Annexure).where(Annexure.parent_id == a.id, Annexure.removed_at.is_(None))
+    )
+    if children:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This file was split into {children} annexures: fill each one on its own.")
 
 
 @router.patch("/annexures/{annexure_id}/items/{item_id}", response_model=AnnexureOut)
 async def edit_item(annexure_id: uuid.UUID, item_id: str, body: ItemPatchIn, user: CurrentUser, session: SessionDep) -> AnnexureOut:
     a = await annexure_or_404(session, user.company_id, annexure_id)
+    _refuse_while_running(a)
     items = [dict(i) for i in (a.items or [])]
     item = next((i for i in items if i.get("id") == item_id), None)
     if item is None:
@@ -206,13 +225,19 @@ async def edit_item(annexure_id: uuid.UUID, item_id: str, body: ItemPatchIn, use
 @router.patch("/annexures/{annexure_id}", response_model=AnnexureOut)
 async def edit_annexure(annexure_id: uuid.UUID, body: AnnexurePatchIn, user: CurrentUser, session: SessionDep) -> AnnexureOut:
     a = await annexure_or_404(session, user.company_id, annexure_id)
+    _refuse_while_running(a)
     changes = body.model_dump(exclude_unset=True)
     if body.signatory is not None:
+        signatory = {"kind": body.signatory.kind}
         if body.signatory.kind == "director":
             profile = await session.scalar(select(CompanyProfile).where(CompanyProfile.company_id == user.company_id))
-            if body.signatory.index >= len((profile.directors if profile else None) or []):
+            directors = (profile.directors if profile else None) or []
+            if body.signatory.index >= len(directors):
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "no such director on the Company page")
-        a.signatory = body.signatory.model_dump()
+            chosen = directors[body.signatory.index]
+            # Kept by DIN and name: positions shift when a director is removed.
+            signatory.update(index=body.signatory.index, din=chosen.get("din"), name=chosen.get("name"))
+        a.signatory = signatory
         if steps.state(a, "match") in ("done", "attention"):
             _mark_stale(a, "match")
     if "page_from" in changes or "page_to" in changes:
@@ -220,6 +245,7 @@ async def edit_annexure(annexure_id: uuid.UUID, body: AnnexurePatchIn, user: Cur
         if page_from and page_to and page_to < page_from:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the last page comes before the first")
         a.page_from, a.page_to = page_from, page_to
+        a.steps = {k: v for k, v in (a.steps or {}).items() if k != "_cut"}  # the person chose the pages
         _mark_stale(a, "read")
     await check_and_store(session, a)
     await session.commit()
@@ -231,6 +257,7 @@ async def edit_annexure(annexure_id: uuid.UUID, body: AnnexurePatchIn, user: Cur
 async def fill_again(annexure_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> AnnexureOut:
     """Run the steps a change left waiting (from match when the signatory or chosen works changed, else from fill)."""
     a = await annexure_or_404(session, user.company_id, annexure_id)
+    await _refuse_split_parent(session, a)
     first = next((name for name in steps.STEPS if steps.state(a, name) != "done"), "fill")
     await request_processing(session, a, first if steps.STEPS.index(first) < steps.STEPS.index("fill") else "fill")
     await session.commit()
@@ -241,6 +268,7 @@ async def fill_again(annexure_id: uuid.UUID, user: CurrentUser, session: Session
 @router.delete("/annexures/{annexure_id}/orphans/{index}", response_model=AnnexureOut)
 async def dismiss_orphan(annexure_id: uuid.UUID, index: int, user: CurrentUser, session: SessionDep) -> AnnexureOut:
     a = await annexure_or_404(session, user.company_id, annexure_id)
+    _refuse_while_running(a)
     orphans = list(a.orphaned_edits or [])
     if not 0 <= index < len(orphans):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such edit")

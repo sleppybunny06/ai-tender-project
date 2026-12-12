@@ -105,6 +105,11 @@ def check(a: Annexure, doc: dict, now: datetime) -> list[dict]:
                 f"{'were' if dropped != 1 else 'was'} left out.",
                 "Compare the filled document with the original form and add anything missing.",
             ))
+        if ((a.steps or {}).get("identify") or {}).get("cut"):
+            problems.append(_problem(
+                "text_cut", "warning", "identify", "The annexure is too long to read whole: items after the cut were not found.",
+                "Set its pages to just the form (or upload the form on its own), then run again.",
+            ))
         if a.reading_mode == "basic":
             problems.append(_problem(
                 "basic_reading", "warning", "identify", "The annexure was read by the basic rules, without AI.",
@@ -135,6 +140,13 @@ def check(a: Annexure, doc: dict, now: datetime) -> list[dict]:
             problems.append(_problem(
                 "attachment_expired", "warning", "match", f"The Library copy has expired: {_names(expired)}.",
                 "Upload a current copy to the Library.",
+            ))
+        unchecked = [i for i in items if i["kind"] == "table" and i.get("conditions_unchecked")]
+        if unchecked:
+            problems.append(_problem(
+                "experience_unchecked", "warning", "match",
+                f"The conditions of {_names(unchecked)} couldn't be checked without AI, so no past works were picked.",
+                "Choose the works for the table yourself.",
             ))
         incomplete = sum(len(i.get("incomplete_entry_ids") or []) for i in items if i["kind"] == "table")
         if incomplete:

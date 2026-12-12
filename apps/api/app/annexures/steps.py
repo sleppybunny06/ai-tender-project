@@ -1,6 +1,6 @@
 """The state of an annexure's steps, kept in `Annexure.steps` as {name: {state, started_at, finished_at, message}}.
 
-States: waiting | running | done | failed | attention. Every helper assigns a new dict so SQLAlchemy sees the change.
+States: waiting | running | done | failed | attention | stale (a person changed something; waits for "Fill again"). Every helper assigns a new dict so SQLAlchemy sees the change.
 """
 
 from datetime import UTC, datetime
@@ -46,6 +46,14 @@ def fail(a: Annexure, step: str, message: str) -> None:
 def needs_attention(a: Annexure, step: str, message: str) -> None:
     """The step ran but the annexure can't go on without a person (no text, nothing found, ...)."""
     _set(a, step, state="attention", finished_at=_now(), message=message)
+
+
+STALE_MESSAGE = "Changed — fill again"
+
+
+def mark_stale(a: Annexure, step: str) -> None:
+    """A person's change means this step must run again, when they ask: not stuck, not running by itself."""
+    _set(a, step, state="stale", started_at=None, finished_at=None, message=STALE_MESSAGE)
 
 
 def reset_from(a: Annexure, step: str) -> None:

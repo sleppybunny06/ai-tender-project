@@ -91,24 +91,33 @@ def identify_with_rules(pages: list[PageText]) -> list[dict]:
         lines = page.text.split("\n")
         signature: dict | None = None
         previous = ""
+        seen: list[str] = []  # the lines before this one, for a caption wrapped over several lines
         index = 0
         while index < len(lines):
             line = lines[index].strip()
             index += 1
             if not line:
                 continue
+            seen.append(line)
             if line.count("|") >= 2:
                 rows = [line]
                 while index < len(lines) and lines[index].count("|") >= 2:
                     rows.append(lines[index].strip())
                     index += 1
                 columns = [c for c in _table_cells(rows[0]) if c]
-                label = previous.rstrip(":") or "Table"
+                caption = previous
+                back = len(seen) - 3  # seen[-1] is this row, seen[-2] is `previous`
+                while (caption and back >= 0 and len(caption) < 300 and not re.match(r"^\s*(?:\d+|[a-z]|[ivx]+)[.)]\s", caption, re.I)
+                       and not seen[back].endswith((".", ":", ";", "|", "_"))
+                       and not (_FIELD_LINE.match(seen[back]) or _FIELD_COLON.match(seen[back]))):
+                    caption = f"{seen[back]} {caption}"
+                    back -= 1
+                label = caption.rstrip(":") or "Table"
                 # "Details of similar works:" just above a table is its caption, not a field to fill.
                 if items and items[-1]["kind"] == "field" and items[-1]["quote"] == previous[:QUOTE_MAX] and previous.endswith(":"):
                     items.pop()
                 items.append(_item("table", label, rows[0], page.page, columns=columns, rows=[],
-                                   asks_for=asks_for(f"{previous} {rows[0]}"), conditions=previous or None))
+                                   asks_for=asks_for(f"{caption} {rows[0]}"), conditions=caption or None))
                 previous = line
                 continue
             if _SIGNATURE.search(line) and len(line) <= 160:
@@ -179,8 +188,9 @@ class IdentifiedItems(BaseModel):
     items: list[AiItem]
 
 
-async def identify_with_ai(pages: list[PageText]) -> list[dict]:
-    text, _ = documents_content([("annexure", pages)], MAX_CHARS)
+async def identify_with_ai(pages: list[PageText]) -> tuple[list[dict], bool]:
+    """The items Claude finds, and whether the text had to be cut to fit (items past the cut are not found)."""
+    text, cut = documents_content([("annexure", pages)], MAX_CHARS)
     answer = await structured(SYSTEM, [{"type": "text", "text": text}, {"type": "text", "text": "List this form's items."}],
                               IdentifiedItems, effort="medium")
     items: list[dict] = []
@@ -197,7 +207,7 @@ async def identify_with_ai(pages: list[PageText]) -> list[dict]:
         elif ai.kind == "signature":
             extra = {"parts": [p for p in ai.parts if p in _PARTS]}
         items.append({**_item(ai.kind, ai.label, ai.quote, ai.page, **extra), "order": order})
-    return items
+    return items, cut
 
 
 # --- checks and carrying a person's edits over ----------------------------------------------------
@@ -222,16 +232,18 @@ def carry_over_edits(old: list[dict], new: list[dict]) -> tuple[list[dict], list
     by_key = {(i["kind"], _norm(i.get("label")), _norm(i.get("quote"))): i for i in new}
     orphans: list[dict] = []
     for item in old:
-        if not item.get("edited_by_person"):
+        if not (item.get("edited_by_person") or item.get("selected_experience_ids")):
             continue
         target = by_key.get((item["kind"], _norm(item.get("label")), _norm(item.get("quote"))))
         if target is None:
-            orphans.append({"label": item.get("label"), "kind": item["kind"], "value": item.get("value"), "quote": item.get("quote")})
+            orphan = {"label": item.get("label"), "kind": item["kind"], "quote": item.get("quote"), "value": item.get("value")}
+            orphan.update({k: item[k] for k in ("rows", "library_document_id", "selected_experience_ids", "state") if item.get(k) not in (None, "", [], "pending")})
+            orphans.append(orphan)
             continue
         for key in CARRIED:
             if key in item:
                 target[key] = item[key]
-        target["edited_by_person"] = True
+        target["edited_by_person"] = bool(item.get("edited_by_person"))
     return new, orphans
 
 
@@ -249,9 +261,10 @@ async def run_identify(session: AsyncSession, store: FileStore, a: Annexure) -> 
     pages = await annexure_pages(session, store, a) or []
     mode = "basic"
     note = ""
+    cut = False
     if ai_enabled():
         try:
-            items = await identify_with_ai(pages)
+            items, cut = await identify_with_ai(pages)
             mode = "ai"
         except AiError as exc:
             items = identify_with_rules(pages)
@@ -264,7 +277,7 @@ async def run_identify(session: AsyncSession, store: FileStore, a: Annexure) -> 
     a.reading_mode = mode
     if orphans:
         a.orphaned_edits = [*(a.orphaned_edits or []), *orphans]
-    steps._set(a, "identify", dropped=dropped)
+    steps._set(a, "identify", dropped=dropped, cut=cut)
     if not items:
         steps.needs_attention(a, "identify", "No fields, tables or declarations were found in this annexure." + note)
         return None

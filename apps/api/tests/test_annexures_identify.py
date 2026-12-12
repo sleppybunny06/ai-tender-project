@@ -156,3 +156,10 @@ def test_form_pages_stop_at_the_next_form():
 def test_caption_before_table_is_not_a_field():
     items = identify_with_rules([page("3. Details of similar works:\n| S.No | Name of client |\nGST No. : ____")])
     assert [(i["kind"], i["label"]) for i in items] == [("table", "3. Details of similar works"), ("field", "GST No.")]
+
+
+def test_wrapped_table_caption_is_joined():
+    text = "2. GSTIN : ____\nGeneral note for bidders\n3. Details of similar works completed in the last 7 years, each above Rs 50\nlakh:\n| S.No | Name of client |"
+    table = next(i for i in identify_with_rules([page(text)]) if i["kind"] == "table")
+    assert table["label"] == "3. Details of similar works completed in the last 7 years, each above Rs 50 lakh"
+    assert table["conditions"].endswith("above Rs 50 lakh:")

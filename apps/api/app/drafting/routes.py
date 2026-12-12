@@ -7,6 +7,7 @@ when the library has them) or Word. The bid pack is one ZIP of every draft as PD
 matched from the library, ready to upload to the portal.
 """
 
+import dataclasses
 import io
 import posixpath
 import re
@@ -415,6 +416,7 @@ async def render_bid_document(session, store, company_id: uuid.UUID, doc: BidDoc
     tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
     ctx = build_context(profile, tender)
     review = None
+    director_signs = False
     if doc.source == "annexure":
         from app.annexures.fill import review_lines
         from app.annexures.match import build_match_context
@@ -425,7 +427,10 @@ async def render_bid_document(session, store, company_id: uuid.UUID, doc: BidDoc
             chosen = build_match_context(profile, tender, annexure.signatory)
             ctx["signatory.name"], ctx["signatory.designation"] = chosen.get("signatory.name"), chosen.get("signatory.designation")
             review = review_lines(annexure, doc) or None
+            director_signs = (annexure.signatory or {}).get("kind") == "director"
     images, _ = await library_images(session, store, company_id)
+    if doc.source == "annexure" and director_signs:
+        images = dataclasses.replace(images, signature=None)  # the Library signature is the profile signatory's: they sign by hand
     letterhead = BY_KEY[doc.template_key].letterhead if doc.template_key in BY_KEY else True
     blocks = parse(doc.body)
     render = to_pdf if fmt == "pdf" else to_docx
@@ -458,7 +463,13 @@ async def bid_pack(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep,
     # A form filled through the annexure workflow replaces any older draft of the same form.
     filled = {d.extracted_item_id for d in drafts if d.source == "annexure" and d.extracted_item_id}
     drafts = [d for d in drafts if d.source == "annexure" or d.extracted_item_id not in filled]
-    annexures = [a for a in (await _annexures_by_item(session, tender)).values() if a.bid_document_id]
+    from app.models import Annexure
+
+    annexures = list(await session.scalars(
+        select(Annexure).where(Annexure.tender_id == tender.id, Annexure.company_id == user.company_id,
+                               Annexure.removed_at.is_(None), Annexure.bid_document_id.is_not(None))
+        .order_by(Annexure.created_at)
+    ))
     checklist = await build_checklist(session, tender)
     buffer = io.BytesIO()
     readme = [f"Bid pack for: {tender.title}", f"Tender: {tender.reference_no or ''} ({tender.portal_ref})", ""]

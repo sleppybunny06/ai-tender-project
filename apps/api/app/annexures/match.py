@@ -21,7 +21,21 @@ from app.files.store import FileStore
 from app.models import Annexure, CompanyProfile, LibraryDocument, Tender
 from app.tenders.schemas import IST
 
-KNOWN_KEYS = tuple(dict.fromkeys([*LABELS, "today", "place"]))
+KNOWN_KEYS = tuple(dict.fromkeys([*LABELS, "company.name_and_address", "today", "place"]))
+
+# Labels that look like company details but aren't: a guarantee or draft, a yes/no question, or another party's
+# details (the signatory's PAN, the client's address). They are left for the person, never filled from the profile.
+NOT_COMPANY = [
+    re.compile(p, re.I)
+    for p in (
+        r"guarantee|\bbg\b|demand\s+draft|\bdd\b|\bfdr\b|banker'?s\s+cheque",
+        r"\bwhether\b|yes\s*/\s*no|\by\s*/\s*n\b",
+        r"\b(?:signatory|director|client|employer|authority|partner|proprietor|owner|customer|department|consignee|"
+        r"manufacturer|oem|principal|nominee|witness)\b.*\b(?:pan|address|phone|mobile|e-?mail|gst(?:in)?|account|din|aadhaa?r)\b"
+        r"|\b(?:pan|address|phone|mobile|e-?mail|gst(?:in)?|account|din|aadhaa?r)\b.*\b(?:signatory|director|client|employer|"
+        r"authority|partner|proprietor|owner|customer|department|consignee|manufacturer|oem|principal|nominee|witness)\b",
+    )
+]
 
 # The first pattern that matches a field's label wins: specific ones come first.
 SYNONYMS: list[tuple[re.Pattern[str], str]] = [
@@ -30,8 +44,9 @@ SYNONYMS: list[tuple[re.Pattern[str], str]] = [
         (r"\bifsc\b", "company.bank_ifsc"),
         (r"(?:account|a/c)\s*(?:no|number)|bank\s+account(?!\s*(?:holder|name))", "company.bank_account_number"),
         (r"account\s*(?:holder|name)|name\s+of\s+(?:the\s+)?account", "company.bank_account_name"),
-        (r"\bbank\b|\bbranch\b", "company.bank_name_branch"),
-        (r"\bgst(?:in)?\b|goods\s+and\s+services\s+tax", "company.gstin"),
+        (r"name\s+of\s+(?:the\s+)?bank|bank(?:'s)?\s+name|bank\s*(?:and|&|/)\s*branch|\bbranch\b", "company.bank_name_branch"),
+        (r"\bgstin\b|\bgst\s*(?:no\b|number|registration|reg\b|identification|in\b)|goods\s+and\s+services\s+tax\s+(?:identification|registration)",
+         "company.gstin"),
         (r"\bpan\b|permanent\s+account", "company.pan"),
         (r"\bcin\b|corporate\s+identi", "company.cin"),
         (r"udyam|\bmsme\b|\bnsic\b", "company.udyam"),
@@ -43,6 +58,7 @@ SYNONYMS: list[tuple[re.Pattern[str], str]] = [
         (r"name\s+of\s+(?:the\s+)?(?:work|tender|project|assignment)|(?:tender|work)\s+title|title\s+of", "tender.title"),
         (r"(?:tender|nit|bid|rfp|rfq|e-?tender)\s*(?:ref(?:erence)?\.?\s*)?(?:no|number|id)|reference\s*(?:no|number)", "tender.reference_no"),
         (r"\bemd\b|earnest\s+money", "tender.emd"),
+        (r"name\s*(?:and|&)\s*(?:full\s+)?address", "company.name_and_address"),
         (r"address", "company.address"),
         (r"name\s+of\s+(?:the\s+)?(?:bidder|firm|company|tenderer|applicant|organi[sz]ation|agency|contractor|manufacturer|vendor)"
          r"|(?:bidder|firm|company|tenderer|applicant)'?s?\s+name|^\s*(?:company|firm|bidder)\s*$", "company.legal_name"),
@@ -61,7 +77,20 @@ PROFILE_FIELD = {
 
 
 def synonym_key(label: str) -> str | None:
+    if any(p.search(label or "") for p in NOT_COMPANY):
+        return None
     return next((key for pattern, key in SYNONYMS if pattern.search(label or "")), None)
+
+
+def _chosen_director(directors: list[dict], choice: dict) -> dict | None:
+    """The director chosen to sign, found by DIN, then name (positions shift when one is removed)."""
+    din, name = (choice.get("din") or "").strip(), (choice.get("name") or "").strip().lower()
+    if din:
+        return next((d for d in directors if (d.get("din") or "").strip() == din), None)
+    if name:
+        return next((d for d in directors if (d.get("name") or "").strip().lower() == name), None)
+    index = choice.get("index")  # chosen before names were recorded
+    return directors[index] if isinstance(index, int) and 0 <= index < len(directors) else None
 
 
 def build_match_context(profile: CompanyProfile | None, tender: Tender | None, signatory: dict | None) -> dict:
@@ -70,15 +99,15 @@ def build_match_context(profile: CompanyProfile | None, tender: Tender | None, s
     ctx["experience"] = list((profile.experience if profile else None) or [])
     ctx["turnover"] = list((profile.turnover if profile else None) or [])
     ctx["_filled_from"] = dict((profile.filled_from if profile else None) or {})
+    if ctx.get("company.legal_name") and ctx.get("company.address"):
+        ctx["company.name_and_address"] = f"{ctx['company.legal_name']}, {ctx['company.address']}"
     ctx["_signer_type"] = "profile"
     choice = signatory or {"kind": "profile"}
     if choice.get("kind") == "director":
-        index = choice.get("index")
-        if isinstance(index, int) and 0 <= index < len(ctx["directors"]):
-            director = ctx["directors"][index]
-            ctx["signatory.name"] = director.get("name")
-            ctx["signatory.designation"] = director.get("designation")
-            ctx["_signer_type"] = "director"
+        director = _chosen_director(ctx["directors"], choice) or {}
+        ctx["signatory.name"] = director.get("name")  # None when the chosen director was removed: ask, don't guess
+        ctx["signatory.designation"] = director.get("designation")
+        ctx["_signer_type"] = "director"
     return ctx
 
 
@@ -207,9 +236,12 @@ def table_rows(item: dict, ctx: dict, picked_experience: list[dict]) -> list[lis
 
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _MIN_VALUE = re.compile(
-    r"(?:above|more\s+than|exceeding|not\s+less\s+than|minimum(?:\s+of)?|at\s+least|over|>=?)\s*(?:rs\.?|₹|inr)?\s*"
-    r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(crores?|cr\.?|lakhs?|lacs?|lakh)?",
+    r"(?:\b(?:above|more\s+than|exceeding|not\s+less\s+than|minimum(?:\s+of)?|at\s+least|over)\b|>=?)\s*(?:rs\.?|₹|inr)?\s*"
+    r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(%|crores?|cr\b\.?|lakhs?|lacs?)?",
     re.I,
+)
+_MIN_AFTER = re.compile(
+    r"(?:rs\.?|₹|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(crores?|cr\b\.?|lakhs?|lacs?)?\s*(?:or\s+(?:more|above)|and\s+above)", re.I
 )
 _YEARS = re.compile(r"(?:last|past|preceding|previous)\s+([0-9]+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:financial\s+)?years?", re.I)
 _STATES_VALUE = re.compile(r"value|cost|amount|\brs\b|₹|lakh|crore|inr", re.I)
@@ -219,18 +251,31 @@ _STATES_PERIOD = re.compile(r"\byears?\b|since\s+\d{4}|after\s+\d{4}", re.I)
 def parse_conditions(text: str) -> tuple[Decimal | None, int | None]:
     """(minimum value in rupees, period in years) when the conditions state them in a way the rules can read."""
     minimum = None
-    if m := _MIN_VALUE.search(text):
+    for m in [*_MIN_VALUE.finditer(text), *_MIN_AFTER.finditer(text)]:
+        unit = (m.group(2) or "").lower()
+        if unit == "%":
+            continue  # a share of the estimated cost: the rules can't know that cost
         try:
             amount = Decimal(m.group(1).replace(",", ""))
-            unit = (m.group(2) or "").lower()
-            minimum = amount * (Decimal(10_000_000) if unit.startswith("cr") else Decimal(100_000) if unit.startswith("la") else 1)
         except InvalidOperation:
-            minimum = None
+            continue
+        minimum = amount * (Decimal(10_000_000) if unit.startswith("cr") else Decimal(100_000) if unit.startswith("la") else 1)
+        break
     years = None
     if y := _YEARS.search(text):
         raw = y.group(1).lower()
         years = int(raw) if raw.isdigit() else _WORDS[raw]
     return minimum, years
+
+
+def conditions_unreadable(conditions: str | None) -> bool:
+    """The conditions state a value or a period the rules can't read (so rules alone mustn't pick works)."""
+    if not (conditions or "").strip():
+        return False
+    minimum, years = parse_conditions(conditions)
+    return (minimum is None and bool(_STATES_VALUE.search(conditions) or "%" in conditions)) or (
+        years is None and bool(_STATES_PERIOD.search(conditions))
+    )
 
 
 def _value(entry: dict) -> Decimal | None:
@@ -305,6 +350,8 @@ async def pick_experience(conditions: str | None, entries: list[dict]) -> tuple[
         by_id = {e.get("id"): e for e in eligible}
         picked = [(by_id[p.id], p.reason.strip()) for p in answer.picks if p.id in by_id and _meets(by_id[p.id], minimum, years, today)]
         return picked, incomplete
+    if conditions_unreadable(conditions):
+        return [], incomplete  # the person chooses: a work the rules can't check is never shown as meeting them
     return [(e, _reason(e, conditions)) for e in eligible if _meets(e, minimum, years, today)], incomplete
 
 
@@ -360,6 +407,7 @@ async def run_match(session: AsyncSession, store: FileStore, a: Annexure) -> str
                     by_id = {e.get("id"): e for e in ctx["experience"]}
                     picked = [by_id[i] for i in selected if i in by_id]
                     item["picked"] = [{"id": e.get("id"), "reason": "Chosen by you"} for e in picked]
+                    item["incomplete_entry_ids"], item["conditions_unchecked"] = [], False
                 else:
                     try:
                         choice, incomplete = await pick_experience(item.get("conditions"), ctx["experience"])
@@ -369,6 +417,7 @@ async def run_match(session: AsyncSession, store: FileStore, a: Annexure) -> str
                     picked = [e for e, _ in choice]
                     item["picked"] = [{"id": e.get("id"), "reason": reason} for e, reason in choice]
                     item["incomplete_entry_ids"] = incomplete
+                    item["conditions_unchecked"] = not ai_enabled() and conditions_unreadable(item.get("conditions"))
             item["rows"] = table_rows(item, ctx, picked)
             item["state"] = "matched" if item["rows"] else "needs_input"
             item["source"] = {"type": item.get("asks_for") or "other"} if item["rows"] else None

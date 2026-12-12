@@ -10,6 +10,7 @@ nothing identified is lost.
 import re
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.client import AiError, ai_enabled, structured
@@ -184,7 +185,9 @@ async def run_fill(session: AsyncSession, store: FileStore, a: Annexure) -> str 
             layout = layout_with_rules(form_text, items)
         a.steps = {**(a.steps or {}), LAYOUT_KEY: {"item_ids": ids, "text": layout}}
     body, missing = compose(layout, items)
-    doc = await session.get(BidDocument, a.bid_document_id) if a.bid_document_id else None
+    # Lock the row and read the document id it holds now: two runs at once must not make two documents.
+    current = await session.scalar(select(Annexure.bid_document_id).where(Annexure.id == a.id).with_for_update())
+    doc = await session.get(BidDocument, current) if current else None
     if doc is None or doc.removed_at is not None:
         doc = BidDocument(company_id=a.company_id, tender_id=a.tender_id, source="annexure", title=a.title[:300], body=body,
                           missing=missing[:50], extracted_item_id=a.extracted_item_id, created_by=a.created_by)

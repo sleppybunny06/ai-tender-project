@@ -54,7 +54,7 @@ async def test_edit_item_marks_fill_stale(fclient, admin_user, auth_headers, ses
     assert edited["value"] == "U72200JH2016PTC000001" and edited["edited_by_person"] and edited["source"] == {"type": "person"}
     assert edited["state"] == "matched"
     steps = {s["name"]: s for s in body["steps"]}
-    assert steps["match"]["state"] == "done" and steps["fill"]["state"] == "waiting" and steps["fill"]["message"] == "Changed — fill again"
+    assert steps["match"]["state"] == "done" and steps["fill"]["state"] == "stale" and steps["fill"]["message"] == "Changed — fill again"
     assert (await fclient.patch(f"/annexures/{a.id}/items/nope", headers=h, json={"value": "x"})).status_code == 404
     assert (await fclient.patch(f"/annexures/{a.id}/items/{cin['id']}", headers=h, json={"state": "bogus"})).status_code == 422
 
@@ -88,7 +88,7 @@ async def test_signatory_choice_changes_signature_block(fclient, admin_user, aut
     assert (await fclient.patch(f"/annexures/{a.id}", headers=h, json={"signatory": {"kind": "director", "index": 5}})).status_code == 422
     r = await fclient.patch(f"/annexures/{a.id}", headers=h, json={"signatory": {"kind": "director", "index": 1}})
     assert r.status_code == 200, r.text
-    assert {s["name"]: s["state"] for s in r.json()["steps"]}["match"] == "waiting"
+    assert {s["name"]: s["state"] for s in r.json()["steps"]}["match"] == "stale"
     await run_annexure(session, store, a.id)
     pdf = await fclient.get(f"/bid-documents/{a.bid_document_id}/file", headers=h)
     text = "".join(p.get_text() for p in pymupdf.open(stream=pdf.content, filetype="pdf"))
