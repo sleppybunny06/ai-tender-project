@@ -110,6 +110,29 @@ def _turnover(profile: CompanyProfile, filled_from: dict) -> list[dict]:
     return sorted(rows, key=lambda r: r["financial_year"], reverse=True)
 
 
+def _past_works(profile: CompanyProfile) -> list[dict]:
+    """The profile's experience list: past works a person typed or accepted (from work orders and certificates)."""
+    out = []
+    for n, w in enumerate(profile.experience or []):
+        if not isinstance(w, dict) or not w.get("work"):
+            continue
+        out.append({
+            "ref": f"experience.{w.get('id') or n}", "status": "confirmed", "client": w.get("client"),
+            "work": str(w["work"])[:400], "order_no": w.get("order_no"), "order_date": w.get("order_date"),
+            "completion_date": w.get("completion_date"), "order_value_inr": w.get("order_value_inr"),
+            "completed_value_inr": w.get("completed_value_inr"), "work_status": w.get("status"),
+            "sources": [{"source": "library", "document_id": str(s.get("library_document_id")), "page": s.get("page")}
+                        for s in w.get("sources") or [] if isinstance(s, dict)],
+        })
+    return out
+
+
+def _directors(profile: CompanyProfile) -> list[dict]:
+    """Names and designations only (no PAN, DIN or address)."""
+    return [{"ref": f"director.{n}", "status": "confirmed", "name": d.get("name"), "designation": d.get("designation")}
+            for n, d in enumerate(profile.directors or []) if isinstance(d, dict) and d.get("name")]
+
+
 def _facts(doc: LibraryDocument) -> list[dict]:
     out = []
     for f in (doc.facts or {}).get("items", []):
@@ -194,6 +217,8 @@ async def company_knowledge(
         "profile_extras": [{"ref": f"profile.extras.{k}", "field": k, "value": v, "status": "confirmed"} for k, v in extras.items()],
         "turnover": _turnover(profile, filled_from) if profile else [],
         "documents": documents,
+        "past_works": _past_works(profile) if profile else [],
+        "directors": _directors(profile) if profile else [],
         "experience_records": [d for d in documents if d["type"] in EXPERIENCE_TYPES],
         "financial_records": [d for d in documents if d["type"] in FINANCIAL_TYPES],
         "conflicts": _conflicts(profile, docs) if profile else [],
@@ -205,7 +230,7 @@ async def company_knowledge(
 def refs(knowledge: dict) -> dict[str, dict]:
     """Every citable item of a knowledge pack by its ref."""
     out: dict[str, dict] = {}
-    for section in ("profile", "profile_extras", "turnover", "documents"):
+    for section in ("profile", "profile_extras", "turnover", "documents", "past_works", "directors"):
         for item in knowledge.get(section, []):
             out[item["ref"]] = item
     return out
@@ -219,7 +244,11 @@ def resolve(knowledge: dict, ref: str) -> dict | None:
     if ref.startswith("doc."):
         return {"source": "library", "ref": ref, "document_id": item["document_id"], "file_name": item["title"],
                 "doc_type": item["type"], "status": item["status"], "valid_until": item.get("valid_until")}
-    ev = {"source": "profile", "ref": ref, "value": item.get("value") or item.get("amount_inr"), "status": item["status"]}
+    if ref.startswith("experience."):
+        return {"source": "profile", "ref": ref, "status": "confirmed", "value": f"{item.get('client') or ''}: {item['work'][:120]}",
+                "completed_value_inr": item.get("completed_value_inr"), "documents": item.get("sources", [])}
+    value = item.get("value") or item.get("amount_inr") or item.get("name")
+    ev = {"source": "profile", "ref": ref, "value": value, "status": item["status"]}
     if item.get("source"):
         ev["document"] = item["source"]
     return ev

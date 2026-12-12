@@ -49,6 +49,8 @@ OPERATIONS = {
     "annexure_analysis": "Field-by-field annexure analysis",
     "bid_response": "Drafting a bid response section",
     "chat": "Ask AI assistant",
+    "annexure_workflow": "Annexure workflow (identify, match, fill)",
+    "library_lists": "Reading directors and past works from a company document",
     "unscoped": "A call made outside any operation",
 }
 # Default effort per operation when AI_EFFORT_OVERRIDES doesn't name it; None = AI_EFFORT.
@@ -167,6 +169,7 @@ class UsageScope:
     tender_id: uuid.UUID | None = None
     user_id: uuid.UUID | None = None
     calls: list[Call] = field(default_factory=list)
+    over_budget: str | None = None  # set when the budget is used up but the caller wants AiError per call instead
 
 
 _SCOPE: ContextVar[UsageScope | None] = ContextVar("ai_usage_scope", default=None)
@@ -218,12 +221,18 @@ async def check_budget(session: AsyncSession, company_id: uuid.UUID | None) -> N
 @asynccontextmanager
 async def ai_operation(
     session: AsyncSession, operation: str, *, company_id: uuid.UUID | None, tender_id: uuid.UUID | None = None,
-    user_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None, raise_on_budget: bool = True,
 ) -> AsyncIterator[UsageScope]:
-    """Attribute the Claude calls made inside to this operation and company; checks the monthly budget first
-    (AiError when used up). Usage rows are added to `session` on exit; the caller commits."""
-    await check_budget(session, company_id)
+    """Attribute the Claude calls made inside to this operation and company; checks the monthly budget first.
+    When it is used up: AiError here, or with raise_on_budget=False, AiError from each Claude call inside (for code
+    that already falls back to its rules on AiError). Usage rows are added to `session` on exit; the caller commits."""
     scope = UsageScope(operation, company_id, tender_id, user_id)
+    try:
+        await check_budget(session, company_id)
+    except AiError as exc:
+        if raise_on_budget:
+            raise
+        scope.over_budget = str(exc)
     token = _SCOPE.set(scope)
     try:
         yield scope
@@ -249,6 +258,8 @@ async def structured(system: str, content: list[dict] | str, schema: type[T], ef
     """One request whose answer is validated against `schema`. Streamed, so a long answer can't time out."""
     if not ai_enabled():
         raise AiError(AI_OFF)
+    if (scope := _SCOPE.get()) is not None and scope.over_budget:
+        raise AiError(scope.over_budget)
     operation = current_operation()
     options = request_options(operation)
     started = time.monotonic()

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.client import ai_operation
 from app.annexures import steps
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
@@ -48,6 +49,7 @@ def load_step_modules() -> None:
 
 
 STEP_MODULES = ("read", "identify", "match", "fill", "checker")
+AI_STEPS = {"identify", "match", "fill"}
 
 
 async def run_annexure(session: AsyncSession, store: FileStore, annexure_id: uuid.UUID) -> None:
@@ -66,7 +68,12 @@ async def run_annexure(session: AsyncSession, store: FileStore, annexure_id: uui
             await _after(session, a)
             return
         try:
-            message = await runner(session, store, a)
+            if step in AI_STEPS:  # usage attributed to the company; over budget, the step falls back to its rules
+                async with ai_operation(session, "annexure_workflow", company_id=a.company_id, tender_id=a.tender_id,
+                                        user_id=a.created_by, raise_on_budget=False):
+                    message = await runner(session, store, a)
+            else:
+                message = await runner(session, store, a)
             if steps.state(a, step) == "running":
                 steps.finish(a, step, message)
             await session.commit()

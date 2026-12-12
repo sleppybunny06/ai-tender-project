@@ -124,5 +124,5 @@ Gaps vs. the brief:
 
 ## 12. Constraints found for the implementation
 
-- A parallel branch (`feat/annexure-workflow`) is editing `library/ai_facts.py`, `library/reading.py`, `library/routes.py` and adds Alembic revision `0008`. Changes in those files are kept minimal; the new migration on this branch must be re-parented when both land.
+- A parallel branch (`feat/annexure-workflow`) is editing `library/ai_facts.py`, `library/reading.py`, `library/routes.py` and adds Alembic revision `0008`. Changes in those files are kept minimal; the new migration on this branch must be re-parented when both land (done: this branch is now rebased onto it and the migration is `0009`).
 - Frontend (`apps/web/src/features/ai/AiInsights.tsx`) reads `assessment.verdict` (`bid|no_bid|review`), `fit_score`, `summary`, `gaps[{criterion,issue,fix}]`, `strengths`, `missing_documents`, `next_steps`, `questions_for_authority`, and `reading.summary` / `reading.risks` (strings). These shapes must be preserved; new data is added alongside.

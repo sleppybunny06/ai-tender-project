@@ -1,6 +1,6 @@
 # AI Brain Implementation — Tender Desk
 
-Branch: `sleppybunny06/feat-upgrade-anthropic-ai`. SDK: `anthropic` 2.20.0 (no upgrade needed). Default model
+Branch: `sleppybunny06/feat-upgrade-anthropic-ai`, rebased onto `feat/annexure-workflow`. SDK: `anthropic` 2.20.0 (no upgrade needed). Default model
 `claude-opus-5-5` (unchanged).
 
 ## Files
@@ -12,8 +12,8 @@ Branch: `sleppybunny06/feat-upgrade-anthropic-ai`. SDK: `anthropic` 2.20.0 (no u
 | `apps/api/app/ai/company_knowledge.py` | Company evidence pack with refs and trust status |
 | `apps/api/app/ai/eligibility_checks.py` | Criteria structuring + deterministic checks |
 | `apps/api/app/ai/bid_response.py` | Bid response drafting held to evidence |
-| `apps/api/alembic/versions/0008_ai_usage.py` | `ai_usage` table |
-| `apps/api/tests/test_ai_brain.py` | 22 tests |
+| `apps/api/alembic/versions/0009_ai_usage.py` | `ai_usage` table (revises the annexure workflow's `0008`) |
+| `apps/api/tests/test_ai_brain.py` | 25 tests |
 | `docs/ai-brain/AI_BRAIN_AUDIT.md`, `AI_BRAIN_ARCHITECTURE.md`, `AI_BRAIN_IMPLEMENTATION.md` | These docs |
 
 ### Modified
@@ -27,7 +27,8 @@ Branch: `sleppybunny06/feat-upgrade-anthropic-ai`. SDK: `anthropic` 2.20.0 (no u
 | `apps/api/app/reading/pipeline.py` | Page-corrected citations, reading reuse, stored analysis, usage scope |
 | `apps/api/app/drafting/ai_draft.py` | Deterministic-first fill + post-checks; field-by-field analysis |
 | `apps/api/app/drafting/routes.py` | Usage scope on form fill; `POST /tenders/{id}/forms/{item_id}/analysis`; `POST /tenders/{id}/bid-response` |
-| `apps/api/app/library/reading.py`, `library/ai_facts.py` | Usage scope only (kept minimal: a parallel branch edits these) |
+| `apps/api/app/library/reading.py`, `library/ai_facts.py` | Usage scopes only (`library_reading`, `library_lists`) |
+| `apps/api/app/annexures/jobs.py` | The identify/match/fill steps run in a `annexure_workflow` usage scope; over budget, each Claude call fails and the step falls back to its rules |
 | `apps/api/app/models.py` | `AiUsage` |
 | `apps/api/app/config.py` | New AI settings |
 | `apps/api/tests/test_ai.py` | Two fakes updated to the new schemas (assertions unchanged) |
@@ -43,7 +44,7 @@ Branch: `sleppybunny06/feat-upgrade-anthropic-ai`. SDK: `anthropic` 2.20.0 (no u
 | `POST /tenders/{id}/forms/{item_id}/analysis?force=` | **New**: field-level annexure analysis |
 | `POST /tenders/{id}/bid-response` | **New**: body `{"sections": [...], "instructions": ""}` → `{document, evidence, inputs_needed}` |
 
-Database: one new table `ai_usage` (migration `0008_ai_usage`, revises `0007`). **Merge note:** `feat/annexure-workflow` also adds a revision on `0007` (`0008`). Whichever lands second must re-parent its `down_revision` (or add an `alembic merge` revision) so there is a single head.
+Database: one new table `ai_usage` (migration `0009`, revises the annexure workflow's `0008`; single head).
 
 ## How each workflow works
 
@@ -96,8 +97,8 @@ New (all optional):
 | `AI_MONTHLY_BUDGET_USD` | `0` (off) | Estimated monthly spend limit per company |
 | `AI_PRICES` | `{}` | JSON price overrides (USD / million tokens) |
 
-Operations: `tender_reading`, `library_reading`, `assess`, `rank`, `form_fill`, `annexure_analysis`,
-`bid_response`, `chat`.
+Operations: `tender_reading`, `library_reading`, `library_lists`, `assess`, `rank`, `form_fill`,
+`annexure_analysis`, `annexure_workflow`, `bid_response`, `chat`.
 
 ## Test results
 
@@ -105,7 +106,8 @@ Run against an isolated Postgres database (`tender_test_snakehead`; the shared `
 branch's migration):
 
 - Before: **481 passed, 2 skipped**.
-- After: **503 passed, 2 skipped** (481 existing, of which 2 had their fakes updated to the new schemas, + 22 new).
+- After (this branch alone): **503 passed, 2 skipped** (481 existing, of which 2 had their fakes updated to the new schemas, + 22 new).
+- After rebasing onto `feat/annexure-workflow`: **604 passed, 2 skipped** (that branch's tests + 25 AI-brain tests).
 - The migration is exercised by the suite (`alembic downgrade base` + `upgrade head` in `conftest.py`).
 
 New tests cover: usage/cost per operation, API error/refusal/cut-off handling, monthly budget, per-operation
@@ -128,9 +130,9 @@ here: tests fake Claude and no API key was used.
    measured with an API key on a labelled set (see Remaining work).
 2. **Competitor intelligence does not exist**: the app collects no bidder, award or L1 data. The assistant says so.
    Building it needs a data source (e.g. GeM/CPPP award pages) first.
-3. Experience values are not extracted from work orders (the library reads registration/bank/turnover facts only),
-   so similar-work criteria end as NEEDS_VERIFICATION at best. The parallel `feat/annexure-workflow` branch adds
-   an experience list to the profile; once merged, `company_knowledge` should include it.
+3. Similar-work checks use the profile's past works (from the annexure workflow: client, value, dates). The
+   backend checks value, period and count; whether a work is of "similar nature" is left to Claude. A threshold
+   given as a percentage of the estimated cost is not computed (NEEDS_VERIFICATION).
 4. Net worth is not recorded anywhere → always MISSING_INFORMATION.
 5. Turnover year coverage: the most recent N years on record are used, and figures older than the last completed
    FY minus one are treated as stale; tenders with other rules (e.g. "any 3 of the last 5 years") rely on Claude's
@@ -153,8 +155,6 @@ here: tests fake Claude and no API key was used.
    outcomes) and a script that runs the real model and scores it; tune prompts against it.
 2. Web UI for: per-criterion assessment table with sources, field-level annexure analysis, bid-response drafting,
    usage report.
-3. Extract experience records (client, value, dates, scope) and net worth from company documents; feed them to the
-   checks.
+3. Extract net worth from audited balance sheets; compute percentage-of-estimate experience thresholds.
 4. Competitor data collection (award/L1 results) before any competitor reasoning.
-5. Re-parent migration `0008_ai_usage` against `feat/annexure-workflow`'s `0008` at merge time.
-6. Optional: Message Batches for ranking (50% cheaper, not latency-sensitive).
+5. Optional: Message Batches for ranking (50% cheaper, not latency-sensitive).

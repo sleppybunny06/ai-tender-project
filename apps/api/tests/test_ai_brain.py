@@ -595,3 +595,45 @@ async def test_chat_usage_is_recorded(fclient, session, company, admin_user, aut
     assert r.status_code == 200 and '"done"' in r.text
     row = await session.scalar(select(AiUsage).where(AiUsage.operation == "chat", AiUsage.user_id == admin_user.id))
     assert (row.input_tokens, row.output_tokens, row.company_id) == (2000, 50, company.id)
+
+
+# --- after merging the annexure workflow: past works and per-call budget fallback -----------------
+
+
+def work(ref, value, completed, client="PWD"):
+    return {"ref": f"experience.{ref}", "status": "confirmed", "client": client, "work": "Road repair",
+            "completed_value_inr": value, "completion_date": completed}
+
+
+def test_past_works_are_counted_against_value_and_period():
+    from app.ai.eligibility_checks import past_works_check
+
+    closing = date(2026, 12, 20)
+    c = crit(category="similar_work", amount="4000000", years=5, text="One similar work of ₹40 lakh in the last 5 years")
+    c["project_count"] = 1
+    works = [work("a", "5000000", "2023-03-31"), work("b", "9000000", "2019-01-10"), work("c", "1000000", "2025-06-01")]
+    ok = past_works_check(c, works, closing)
+    assert ok["result"] == "pass" and ok["evidence_refs"] == ["experience.a"]
+    assert past_works_check({**c, "project_count": 2}, works, closing)["result"] == "fail"  # the old one is too old
+    assert past_works_check(c, [work("d", None, "2024-01-01")], closing)["result"] == "insufficient_data"
+    share = crit(category="similar_work", amount="", years=5, text="similar work of value 40% of the estimated cost")
+    assert past_works_check(share, [work("e", "100000", "2024-01-01")], closing)["result"] == "insufficient_data"
+
+
+async def test_company_knowledge_includes_past_works_and_directors_without_ids(session, company):
+    await profile(session, company, experience=[{"id": "w1", "client": "RCD", "work": "Bridge", "completed_value_inr": "5000000",
+                                                 "completion_date": "2024-03-01", "sources": []}],
+                  directors=[{"name": "A. Kumar", "designation": "Director", "pan": "ABCDE1234F", "din": "01234567"}])
+    k = await company_knowledge(session, company.id)
+    assert k["past_works"][0]["ref"] == "experience.w1" and resolve(k, "experience.w1")["status"] == "confirmed"
+    assert k["directors"] == [{"ref": "director.0", "status": "confirmed", "name": "A. Kumar", "designation": "Director"}]
+
+
+async def test_over_budget_scope_fails_each_call_so_callers_fall_back(session, company, ai_on, monkeypatch):
+    session.add(AiUsage(company_id=company.id, operation="assess", model="claude-opus-5-5", status="ok", cost_usd=Decimal("9")))
+    await session.flush()
+    monkeypatch.setattr(get_settings(), "ai_monthly_budget_usd", 1.0)
+    async with client.ai_operation(session, "annexure_workflow", company_id=company.id, raise_on_budget=False) as scope:
+        with pytest.raises(client.AiError, match="budget"):
+            await client.structured("x", "y", Tiny)
+    assert scope.calls == []  # no API call was made

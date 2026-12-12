@@ -194,7 +194,8 @@ async def run_library_reading(session: AsyncSession, store: FileStore, doc_id: u
         found_lists: list[str] = []
         if used_ai and doc.doc_type in LIST_DOC_TYPES:
             try:
-                directors, works = await read_lists_with_ai(pages, doc.doc_type)
+                async with ai_operation(session, "library_lists", company_id=doc.company_id, user_id=doc.uploaded_by):
+                    directors, works = await read_lists_with_ai(pages, doc.doc_type)
                 await store_list_suggestions(session, doc, directors, works)
                 if works:
                     found_lists.append(f"{len(works)} past work{'s' if len(works) != 1 else ''}")

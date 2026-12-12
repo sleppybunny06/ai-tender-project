@@ -194,11 +194,58 @@ def registration_checks(criterion: dict, knowledge: dict) -> list[dict]:
     return checks
 
 
-def experience_check(criterion: dict, knowledge: dict) -> dict:
+def _as_date(value) -> date | None:
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def past_works_check(criterion: dict, works: list[dict], closing: date) -> dict:
+    """Count the company's past works that meet the criterion's value and period. Whether a work is of "similar
+    nature" is a reading of its scope, left to the AI: a pass here means the numbers are met."""
+    needed = criterion.get("project_count") or 1
+    threshold = _money(criterion.get("amount_inr")) if criterion.get("amount_inr") else None
+    if threshold is None and re.search(r"%|per\s*cent", criterion["text"]):
+        return _check(criterion, "similar_work", "insufficient_data",
+                      f"The threshold is a share of the estimated cost; compare the {len(works)} past work(s) by hand.",
+                      [w["ref"] for w in works])
+    years = criterion.get("period_years") or 0
+    since = closing.replace(year=closing.year - years) if years else None
+    qualifying, unknown = [], []
+    for w in works:
+        value = _money(w.get("completed_value_inr") or w.get("order_value_inr") or "")
+        when = _as_date(w.get("completion_date")) or _as_date(w.get("order_date"))
+        if (threshold and value is None) or (since and when is None):
+            unknown.append(w)
+        elif (not threshold or value >= threshold) and (not since or when >= since):
+            qualifying.append(w)
+    refs = [w["ref"] for w in qualifying + unknown]
+    rule = (f"{needed} work(s)" + (f" of at least ₹{threshold}" if threshold else "")
+            + (f" since {since.isoformat()}" if since else ""))
+    listed = "; ".join(f"{w.get('client') or '?'}: ₹{w.get('completed_value_inr') or w.get('order_value_inr') or '?'}"
+                       for w in qualifying[:5])
+    if len(qualifying) >= needed:
+        return _check(criterion, "similar_work", "pass",
+                      f"{len(qualifying)} past work(s) meet {rule} ({listed}); whether they are of similar nature is a "
+                      "judgement on their scope.", [w["ref"] for w in qualifying])
+    if unknown:
+        return _check(criterion, "similar_work", "insufficient_data",
+                      f"{len(qualifying)} past work(s) meet {rule}; {len(unknown)} lack a value or date.", refs)
+    return _check(criterion, "similar_work", "fail", f"No past works on the profile meet {rule}.", refs)
+
+
+def experience_check(criterion: dict, knowledge: dict, closing: date | None = None) -> dict:
+    works = knowledge.get("past_works", [])
+    if works:
+        return past_works_check(criterion, works, closing or date.today())
     records = knowledge.get("experience_records", [])
     needed = criterion.get("project_count") or 0
     if not records:
-        return _check(criterion, "similar_work", "insufficient_data", "No work orders or experience certificates in the library.")
+        return _check(criterion, "similar_work", "insufficient_data",
+                      "No past works on the profile and no work orders or experience certificates in the library.")
     detail = f"{len(records)} work order / experience document(s) in the library"
     detail += f" (the criterion asks for {needed})." if needed else "."
     detail += " Their values and scope must be compared with the criterion."
@@ -249,7 +296,7 @@ def deterministic_checks(tender: Tender, criteria: list[dict], knowledge: dict, 
         elif c["category"] in ("registration", "certification", "msme_startup"):
             checks += registration_checks(c, knowledge)
         elif c["category"] == "similar_work":
-            checks.append(experience_check(c, knowledge))
+            checks.append(experience_check(c, knowledge, closing))
         elif c["category"] == "net_worth":
             checks.append(_check(c, "net_worth", "insufficient_data", "Net worth is not recorded in the company's data."))
     for doc in knowledge.get("documents", []):
