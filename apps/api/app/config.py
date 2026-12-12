@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     vector_max_chunks: int = 4500
     chunk_chars: int = 1800
     chunk_overlap_chars: int = 200
+    # Sign in with Google (app/auth/google.py): the Firebase project whose ID tokens are accepted. Empty: off.
+    firebase_project_id: str = ""
     # Abuse protection (app/middleware.py)
     proxy_token: str = ""  # shared with the web app's Worker; lets it pass the visitor's IP in X-Client-IP
     trusted_proxy_hops: int = 0  # proxies of ours that append to X-Forwarded-For (Render: see docs/deploy.md)
