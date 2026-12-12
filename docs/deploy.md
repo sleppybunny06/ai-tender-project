@@ -339,6 +339,40 @@ Cost: the model is priced per token ($4 / $20 per million input / output tokens 
 A typical 30-page tender reading is roughly 25-40k input tokens. Ranking runs at low effort in
 batches of 40 tenders. Migration `0005` adds `tenders.ai`.
 
+## Annexure workflow
+
+The main way to fill a tender's forms. Upload an annexure on **Annexures** (or open a tender: its
+forms are listed under Bid documents with **Fill this annexure**, and reading a tender starts them by
+itself). One `annexure_process` job runs five steps in order, each saved as it finishes so the page
+shows progress:
+
+1. **Read**: the file's text (OCR for scans). A file holding several annexures is split, one per annexure.
+2. **Identify**: fields, tables, declarations, attachments and signature spots, each with its quote and
+   page. Claude finds them; an item whose quote isn't on its page is dropped and counted. Without AI the
+   rules find them (`reading_mode = basic`).
+3. **Match**: each field to the Company page, the chosen signatory, the tender or the Library (every
+   value keeps its source); turnover, director and past-work tables (works picked against the table's
+   conditions, and re-checked by the rules); attachments to the best Library document. A person's edits
+   always win.
+4. **Fill**: the form in the authority's own wording with the values put in by code; anything without a
+   source is a highlighted blank. Items the layout left out are added under "Items to complete".
+5. **Ready**: the Word and PDF render, each starting with a "Before submitting" box (blanks, documents to
+   enclose, where to sign).
+
+**The checker** runs after every step and stores what isn't right, each with what to do: a failed or stuck
+step, no text, nothing found, values it couldn't trace, gaps in the company details, missing or expired
+attachments, past works without the value or date the conditions need, items lost from the document,
+blanks left. While idle, the job runner checks unfinished annexures every 10 minutes and restarts a stuck
+one once; `POST /jobs/annexure-checks` (header `X-Cron-Token`) does the same on demand. Opening an
+annexure recomputes whether a step is stuck.
+
+Directors and past works live on the Company page. Reading a Company profile, Director details,
+Incorporation certificate, Work order or Experience certificate in Company documents offers the ones it
+finds there to add. Values (PAN, bank details and the like) are never sent to Claude: it sees the form's
+text, the item labels and the past works it is choosing between.
+
+Migration `0008` adds the annexure tables and the profile's directors and past works.
+
 ## Document search (Cloudflare)
 
 The assistant's main tool searches tender documents by meaning and by exact words together. Each

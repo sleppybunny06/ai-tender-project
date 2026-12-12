@@ -159,3 +159,24 @@ async def test_cron_requeues_stalled_once(client, session, company, monkeypatch)
     await session.refresh(a)
     assert any(p["code"] == "stalled" for p in a.checks)
     assert (await client.post("/jobs/annexure-checks")).status_code in (401, 403)
+
+
+async def test_job_runner_checks_annexures_every_ten_minutes_when_idle(session, company):
+    from tests.test_jobs import _Borrowed
+    from app.jobs.runner import ANNEXURE_CHECK_SECONDS, JobRunner
+
+    a = annexure(done_until="read", company_id=company.id)
+    steps.start(a, "identify")
+    a.steps["identify"]["started_at"] = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
+    session.add(a)
+    await session.commit()
+
+    class SessionFactory:
+        def __call__(self):
+            return _Borrowed(session)
+
+    runner = JobRunner(SessionFactory())
+    assert await runner.check_annexures_if_due(now=1000.0) == {"checked": 1, "requeued": 1}
+    assert await runner.check_annexures_if_due(now=1000.0 + ANNEXURE_CHECK_SECONDS - 1) is None  # not yet
+    assert (await runner.check_annexures_if_due(now=1000.0 + ANNEXURE_CHECK_SECONDS))["requeued"] == 0  # once only
+    assert ANNEXURE_CHECK_SECONDS == 600

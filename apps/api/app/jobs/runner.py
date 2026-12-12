@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -67,11 +68,29 @@ HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
 }
 
 
+ANNEXURE_CHECK_SECONDS = 600  # the annexure checker looks for stuck steps this often while the runner is idle
+
+
 class JobRunner:
     def __init__(self, sessionmaker):
         self.sessionmaker = sessionmaker
         self._task: asyncio.Task | None = None
         self._stopping = asyncio.Event()
+        self._last_annexure_check: float | None = None
+
+    async def check_annexures_if_due(self, now: float | None = None) -> dict | None:
+        """Every ANNEXURE_CHECK_SECONDS: check unfinished annexures and restart a stuck one once (the same work as
+        POST /jobs/annexure-checks, so no outside scheduler or token is needed). None when not due yet."""
+        now = time.monotonic() if now is None else now
+        if self._last_annexure_check is not None and now - self._last_annexure_check < ANNEXURE_CHECK_SECONDS:
+            return None
+        self._last_annexure_check = now
+        from app.annexures.checker import check_unfinished
+        from app.annexures.jobs import load_step_modules
+
+        load_step_modules()
+        async with self.sessionmaker() as session:
+            return await check_unfinished(session)
 
     async def _keep_awake(self) -> None:
         """Free hosts sleep after idle minutes; ping our own health URL while a job runs."""
@@ -121,6 +140,10 @@ class JobRunner:
                 log.exception("job runner iteration failed")
                 worked = False
             if not worked:
+                try:
+                    await self.check_annexures_if_due()
+                except Exception:
+                    log.exception("annexure check failed")
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._stopping.wait(), timeout=poll)
 
