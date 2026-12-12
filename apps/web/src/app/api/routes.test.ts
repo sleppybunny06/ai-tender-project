@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as googleLogin } from "./auth/google/route";
 import { POST as login } from "./auth/login/route";
 import { POST as logout } from "./auth/logout/route";
 import { DELETE, GET, PATCH, POST } from "./backend/[...path]/route";
@@ -146,6 +147,42 @@ describe("login", () => {
   it("login_requires_csrf_header", async () => {
     const res = await login(req("/api/auth/login", { method: "POST", body: "{}" }));
     expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("google login", () => {
+  const body = JSON.stringify({ id_token: "t" });
+
+  it("google login forwards the token and sets cookies", async () => {
+    replies.push(json(200, { access_token: "A1", refresh_token: "R1", token_type: "bearer" }));
+    const res = await googleLogin(req("/api/auth/google", { method: "POST", headers: CSRF, body }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls[0].url).toBe(`${BACKEND}/auth/google`);
+    expect(calls[0].init.body).toBe(body);
+    const cookies = setCookies(res);
+    expect(cookies.find((c) => c.startsWith("ta_access=A1"))).toMatch(/HttpOnly/i);
+    expect(cookies.find((c) => c.startsWith("ta_refresh=R1"))).toMatch(/HttpOnly/i);
+  });
+
+  it("google login relays 403 not_invited", async () => {
+    replies.push(json(403, { detail: "not_invited" }));
+    const res = await googleLogin(req("/api/auth/google", { method: "POST", headers: CSRF, body }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ detail: "not_invited" });
+    expect(setCookies(res)).toEqual([]);
+  });
+
+  it("google login needs the CSRF header", async () => {
+    const res = await googleLogin(req("/api/auth/google", { method: "POST", body }));
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it("the proxy refuses auth/google", async () => {
+    const res = await POST(req("/api/backend/auth/google", { method: "POST", headers: CSRF, body, cookies: { ta_access: "A" } }), ctx("auth", "google"));
+    expect(res.status).toBe(404);
     expect(calls).toEqual([]);
   });
 });
