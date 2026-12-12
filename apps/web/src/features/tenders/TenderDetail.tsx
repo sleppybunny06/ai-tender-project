@@ -22,6 +22,9 @@ const TenderFilesPanel = dynamic(() => import("@/features/files/TenderFilesPanel
 const ReadingPanel = dynamic(() => import("@/features/reading/ReadingPanel").then((m) => m.ReadingPanel), {
   loading: () => <CardSkeleton label="Loading the reading panel" lines={5} />,
 });
+const BidDocuments = dynamic(() => import("@/features/drafting/BidDocuments").then((m) => m.BidDocuments), {
+  loading: () => <CardSkeleton label="Loading bid documents" lines={4} />,
+});
 const AiInsights = dynamic(() => import("@/features/ai/AiInsights").then((m) => m.AiInsights));
 const ChecklistPanel = dynamic(() => import("@/features/reading/ChecklistPanel").then((m) => m.ChecklistPanel), {
   loading: () => <CardSkeleton label="Loading the checklist" lines={4} />,
@@ -220,6 +223,7 @@ export function TenderDetail({ id }: { id: string }) {
         <AiInsights tender={t} onChanged={() => mutate()} />
         <ReadingPanel tenderId={t.id} portal={t.portal} onChanged={() => mutate()} />
         <ChecklistPanel tenderId={t.id} />
+        <BidDocuments tenderId={t.id} portalRef={t.portal_ref} />
       </PageBody>
     </>
   );

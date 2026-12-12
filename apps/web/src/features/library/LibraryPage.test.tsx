@@ -77,7 +77,7 @@ describe("LibraryPage", () => {
     await user.type(screen.getByLabelText("Valid until"), "2030-03-31");
     await user.click(screen.getByRole("button", { name: "Add document" }));
 
-    expect(await screen.findByText("Added Company PAN.")).toBeInTheDocument();
+    expect(await screen.findByText(/^Added Company PAN. It is being read now/)).toBeInTheDocument();
     expect(seen).toHaveLength(1);
     expect(seen[0].csrf).toBe("tender-app");
     expect(seen[0].contentType).toBeNull();
@@ -86,18 +86,43 @@ describe("LibraryPage", () => {
     await waitFor(() => expect(row).toHaveTextContent("Company PAN"));
   });
 
-  it("add_document_needs_file_and_type", async () => {
+  it("add_document_needs_a_file_and_detects_the_type_by_default", async () => {
     serve([]);
     const seen = recordUploads();
+    server.use(http.post(backend("library"), () => HttpResponse.json(libraryDoc({ read_status: "queued" }), { status: 201 })));
     renderWithSWR(<LibraryPage />);
     const user = userEvent.setup();
     await screen.findByText("No documents yet.");
+    expect(screen.getByLabelText("Document type")).toHaveValue("auto");
     await user.click(screen.getByRole("button", { name: "Add document" }));
     expect(await screen.findByText("Choose a file to add.")).toBeInTheDocument();
+    expect(seen).toHaveLength(0);
     await user.upload(screen.getByLabelText("File"), new File(["%PDF"], "x.pdf"));
     await user.click(screen.getByRole("button", { name: "Add document" }));
-    expect(await screen.findByText("Choose a document type.")).toBeInTheDocument();
-    expect(seen).toHaveLength(0);
+    await waitFor(() => expect(seen).toHaveLength(1));
+    expect(seen[0].fields).toMatchObject({ doc_type: "auto" });
+  });
+
+  it("shows_what_reading_found_and_offers_read_again", async () => {
+    serve([
+      libraryDoc({
+        read_status: "done",
+        read_message: "Filled 3 profile details.",
+        facts: [
+          { key: "doc_type", value: "GST certificate", page: 1, quote: "GST", source: "rule" },
+          { key: "gstin", value: "20AADCJ6770A1Z3", page: 1, quote: "GSTIN 20AADCJ6770A1Z3", source: "rule" },
+          { key: "legal_name", value: "DEMO PRIVATE LIMITED", page: 1, quote: "Legal Name", source: "ai" },
+        ],
+      }),
+    ]);
+    renderWithSWR(<LibraryPage />);
+    const user = userEvent.setup();
+    expect(await screen.findByText(/Filled 3 profile details./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "2 details found" }));
+    expect(screen.getByText("GSTIN")).toBeInTheDocument();
+    expect(screen.getByText(/20AADCJ6770A1Z3/)).toBeInTheDocument();
+    expect(screen.getByText(/page 1, AI/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Read GST registration again" })).toBeInTheDocument();
   });
 
   it("new_type_option_reveals_text_field", async () => {

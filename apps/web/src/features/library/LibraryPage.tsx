@@ -7,10 +7,13 @@ import { type ApiError, apiGet, apiSend, apiUpload, fetcher } from "@/lib/api";
 import { startDownload } from "@/lib/download";
 import { DASH, formatBytes, formatDate, formatIst } from "@/lib/format";
 import type { LibraryDocument, SignedUrl } from "@/lib/types";
+import { fieldLabel } from "@/features/company/fieldLabels";
 import { STORAGE_KEY, StorageMeter } from "./StorageMeter";
 
 const LIBRARY_ACCEPT = ".pdf,.xls,.xlsx,.doc,.docx,.jpg,.jpeg,.png,.csv,.txt";
 const NEW_TYPE = "__new__";
+const AUTO_TYPE = "auto";
+const READING = new Set(["queued", "reading"]);
 
 type Values = { doc_type: string; title: string; year: string; valid_from: string; valid_until: string; notes: string };
 
@@ -19,7 +22,10 @@ const orNull = (v: string) => (v.trim() === "" ? null : v.trim());
 export function LibraryPage() {
   const [filter, setFilter] = useState("");
   const key = filter ? `library?doc_type=${encodeURIComponent(filter)}` : "library";
-  const { data, error, mutate } = useSWR<LibraryDocument[], ApiError>(key, fetcher);
+  // While a document is being read, check back every few seconds so its details appear without a reload.
+  const { data, error, mutate } = useSWR<LibraryDocument[], ApiError>(key, fetcher, {
+    refreshInterval: (latest) => (latest?.some((d) => d.read_status && READING.has(d.read_status)) ? 4000 : 0),
+  });
   const { data: types } = useSWR<string[], ApiError>("library/types", fetcher);
   const { mutate: mutateAll } = useSWRConfig();
   const [editing, setEditing] = useState<LibraryDocument | null>(null);
@@ -35,7 +41,7 @@ export function LibraryPage() {
     form.append("file", file, file.name);
     for (const [name, value] of Object.entries(values)) form.append(name, value.trim());
     const doc = await apiUpload<LibraryDocument>("library", form);
-    setNotice(`Added ${doc.title}.`);
+    setNotice(`Added ${doc.title}. It is being read now: company details it contains go into the company profile.`);
     await refresh();
   }
 
@@ -57,6 +63,16 @@ export function LibraryPage() {
     try {
       const { url } = await apiGet<SignedUrl>(`files/${encodeURIComponent(doc.stored_file_id)}/url`);
       startDownload(url);
+    } catch (e) {
+      setActionError((e as ApiError).detail);
+    }
+  }
+
+  async function readAgain(doc: LibraryDocument) {
+    setActionError(null);
+    try {
+      await apiSend<LibraryDocument>("POST", `library/${encodeURIComponent(doc.id)}/read`);
+      await refresh();
     } catch (e) {
       setActionError((e as ApiError).detail);
     }
@@ -128,6 +144,7 @@ export function LibraryPage() {
                   <td className={cx(tableClass.td, "min-w-[14rem]")}>
                     <div className="font-medium tracking-[-0.01em] text-ink">{d.title}</div>
                     {d.notes && <div className="mt-1 text-[12.5px] text-ink-2">{d.notes}</div>}
+                    <ReadingState doc={d} />
                   </td>
                   <td className={cx(tableClass.td, "whitespace-nowrap text-ink-2")}>{d.year ?? DASH}</td>
                   <td className={tableClass.td}>
@@ -144,6 +161,11 @@ export function LibraryPage() {
                       <Button variant="secondary" size="sm" aria-label={`Download ${d.title}`} onClick={() => download(d)}>
                         Download
                       </Button>
+                      {!(d.read_status && READING.has(d.read_status)) && (
+                        <Button variant="ghost" size="sm" aria-label={`Read ${d.title} again`} onClick={() => readAgain(d)}>
+                          Read again
+                        </Button>
+                      )}
                       <Button variant="ghost" size="sm" aria-label={`Edit ${d.title}`} onClick={() => setEditing(d)}>
                         Edit
                       </Button>
@@ -177,7 +199,10 @@ export function LibraryPage() {
       )}
 
       <Card className="sm:p-7">
-        <SectionTitle title="Add a document" description="Upload it once here and reuse it in every bid that asks for it." />
+        <SectionTitle
+          title="Add a document"
+          description="Upload it once here and reuse it in every bid. The app reads it and fills the company profile: GST, PAN, CIN, Udyam, bank details, turnover. Add your letterhead, signature and seal as images to have them printed on drafted forms."
+        />
         {notice && <p className="mt-4 text-[13px] text-ok">{notice}</p>}
         <div className="mt-6">
           <DocumentForm
@@ -207,7 +232,7 @@ function DocumentForm(props: {
   const { initial } = props;
   const id = useId();
   const [file, setFile] = useState<File | null>(null);
-  const [docType, setDocType] = useState(initial?.doc_type ?? "");
+  const [docType, setDocType] = useState(initial?.doc_type ?? (props.withFile ? AUTO_TYPE : ""));
   const [newType, setNewType] = useState("");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [year, setYear] = useState(initial?.year ?? "");
@@ -237,7 +262,7 @@ function DocumentForm(props: {
       );
       if (props.withFile) {
         setFile(null);
-        setDocType("");
+        setDocType(AUTO_TYPE);
         setNewType("");
         setTitle("");
         setYear("");
@@ -269,7 +294,7 @@ function DocumentForm(props: {
       )}
       <Field label="Document type" htmlFor={`${id}-type`}>
         <Select id={`${id}-type`} value={docType} onChange={(e) => setDocType(e.target.value)} className="w-full">
-          <option value="">Choose a type</option>
+          {props.withFile ? <option value={AUTO_TYPE}>Detect automatically</option> : <option value="">Choose a type</option>}
           {options.map((t) => (
             <option key={t} value={t}>
               {t}
@@ -316,5 +341,47 @@ function DocumentForm(props: {
         )}
       </div>
     </form>
+  );
+}
+
+function ReadingState({ doc }: { doc: LibraryDocument }) {
+  const [open, setOpen] = useState(false);
+  if (!doc.read_status) return null;
+  if (READING.has(doc.read_status)) {
+    return (
+      <div className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2">
+        <Badge tone="amber">Reading</Badge>
+        <span>Looking for company details…</span>
+      </div>
+    );
+  }
+  const facts = doc.facts.filter((f) => f.key !== "doc_type");
+  return (
+    <div className="mt-1.5 text-[12.5px] text-ink-2">
+      {doc.read_status === "failed" || doc.read_status === "unsupported" ? (
+        <Badge tone="red">Not read</Badge>
+      ) : null}{" "}
+      {doc.read_message}
+      {facts.length > 0 && (
+        <>
+          {" "}
+          <button type="button" className="underline underline-offset-2 hover:text-ink" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide details found" : `${facts.length} detail${facts.length === 1 ? "" : "s"} found`}
+          </button>
+          {open && (
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border border-line-soft bg-subtle p-2.5">
+              {facts.map((f) => (
+                <div key={f.key} className="contents">
+                  <dt className="whitespace-nowrap text-ink-3">{fieldLabel(f.key)}</dt>
+                  <dd className="break-words text-ink">
+                    {f.value} <span className="text-ink-3">(page {f.page}{f.source === "ai" ? ", AI" : ""})</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      )}
+    </div>
   );
 }

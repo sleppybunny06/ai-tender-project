@@ -191,6 +191,10 @@ class LibraryDocument(TimestampMixin, Base):
     notes: Mapped[str | None] = mapped_column(Text)
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Reading the document for company details (app/library/reading.py).
+    read_status: Mapped[str | None] = mapped_column(String(20))  # queued | reading | done | unsupported | failed
+    read_message: Mapped[str | None] = mapped_column(Text)
+    facts: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class CompanyProfile(TimestampMixin, Base):
@@ -215,6 +219,27 @@ class CompanyProfile(TimestampMixin, Base):
     bank_name_branch: Mapped[str | None] = mapped_column(Text)
     turnover: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
     extras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    # field -> {library_document_id, title, page, quote, at}: the document a field was filled from automatically.
+    filled_from: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+class BidDocument(TimestampMixin, Base):
+    """A draft letter, declaration or form for a bid: from a template, from a tender's own form, or by Claude.
+    `body` uses the markup of app/drafting/templates.py and is rendered to PDF or Word on download."""
+
+    __tablename__ = "bid_documents"
+    __table_args__ = (Index("ix_bid_documents_tender_id", "tender_id"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    tender_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenders.id"))
+    template_key: Mapped[str | None] = mapped_column(String(60))
+    source: Mapped[str] = mapped_column(String(20))  # template | tender_form | ai
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    missing: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")  # draft | final
+    extracted_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("extracted_items.id"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # --- Reading documents (plan 5) ----------------------------------------------------------------

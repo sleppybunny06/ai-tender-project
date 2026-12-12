@@ -186,6 +186,42 @@ export interface LibraryDocument {
   expired: boolean;
   expires_soon: boolean;
   created_at: string;
+  read_status: "queued" | "reading" | "done" | "unsupported" | "failed" | null;
+  read_message: string | null;
+  facts: DocumentFact[];
+}
+
+/** A company detail read from a library document. */
+export interface DocumentFact {
+  key: string;
+  value: string;
+  page: number;
+  quote: string;
+  source: "rule" | "ai";
+}
+
+/** Where an automatically filled profile field came from. */
+export interface FilledFrom {
+  library_document_id: string;
+  title: string;
+  doc_type: string;
+  page: number | null;
+  quote: string | null;
+  via: "rule" | "ai";
+  at: string;
+}
+
+/** A detail in the company's documents that the profile lacks or holds differently. */
+export interface ProfileSuggestion {
+  field: string;
+  value: string | number;
+  current: string | number | null;
+  library_document_id: string;
+  title: string;
+  doc_type: string;
+  page: number | null;
+  quote: string | null;
+  via: "rule" | "ai";
 }
 
 export interface TurnoverYear {
@@ -212,6 +248,7 @@ export interface CompanyProfile {
   bank_name_branch: string | null;
   turnover: TurnoverYear[];
   extras: Record<string, string>;
+  filled_from?: Record<string, FilledFrom>;
   updated_at: string | null;
 }
 
@@ -293,9 +330,43 @@ export interface ChecklistEntry {
   document: ChecklistDocument | null;
   match: "type" | "title" | "user" | null;
   warnings: ChecklistWarning[];
+  /** A bid document drafted for this requirement, e.g. the turnover statement for "Bidder turnover". */
+  draft?: { id: string; title: string; status: string } | null;
 }
 
 export interface Checklist {
   entries: ChecklistEntry[];
   counts: Record<ChecklistStatus, number>;
+}
+
+// --- Bid documents (drafting) ---
+
+export interface BidTemplate {
+  key: string;
+  title: string;
+  category: string;
+  description: string;
+}
+
+export interface BidDocument {
+  id: string;
+  tender_id: string | null;
+  template_key: string | null;
+  source: "template" | "tender_form" | "ai";
+  title: string;
+  body: string;
+  missing: string[];
+  blanks: number;
+  status: "draft" | "final";
+  extracted_item_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BidDocuments {
+  drafts: BidDocument[];
+  suggestions: { template_key: string; title: string; category: string; reason: string; drafted: boolean }[];
+  forms: { extracted_item_id: string; title: string; page: number | null; filename: string | null; drafted: boolean }[];
+  images: { letterhead: boolean; signature: boolean; seal: boolean };
+  ai: boolean;
 }

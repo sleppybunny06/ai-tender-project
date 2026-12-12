@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import select, update
 
+from app.library.routes import STARTER_DOC_TYPES
 from app.models import ActivityLog, LibraryDocument
 from app.tenders.schemas import IST
 
@@ -54,8 +55,10 @@ async def test_types_include_starter_and_custom(fclient, admin_user, auth_header
     await add(fclient, h, content=PDF + b"b", doc_type="Bank guarantee format")
     types = (await fclient.get("/library/types", headers=h)).json()
     assert types[:3] == ["GST certificate", "PAN card", "Incorporation certificate"]
-    assert types[14] == "Other"
-    assert types[15:] == ["Bank guarantee format", "Solvency certificate"]
+    starters = len(STARTER_DOC_TYPES)
+    assert types[starters - 1] == "Other"
+    assert {"Letterhead", "Signature", "Company seal"} <= set(types[:starters])  # images for bid documents
+    assert types[starters:] == ["Bank guarantee format", "Solvency certificate"]
     assert len(types) == len(set(types))
 
 

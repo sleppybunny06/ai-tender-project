@@ -170,6 +170,12 @@ export function ChecklistPanel({ tenderId }: { tenderId: string }) {
                       </Button>
                     </div>
                   )}
+                  {entry.draft && (
+                    <p className="text-[12.5px] text-ink-2">
+                      Drafted for this: <span className="text-ink">{entry.draft.title}</span> (see Bid documents below)
+                      {entry.draft.status === "final" ? ", marked final" : ""}. Attach the supporting document too if the tender asks for one.
+                    </p>
+                  )}
                   {entry.warnings.map((w) => (
                     <p key={w.code} className="text-[12.5px] text-amber-800">
                       {warningText(w)}

@@ -122,12 +122,20 @@ class ChecklistDocumentOut(BaseModel):
     stored_file_id: uuid.UUID
 
 
+class ChecklistDraftOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: str
+
+
 class ChecklistEntryOut(BaseModel):
     item: ItemOut
     status: Literal["present", "missing", "not_applicable", "will_arrange"]
     document: ChecklistDocumentOut | None
     match: Literal["type", "title", "user"] | None
     warnings: list[dict]
+    # A bid document drafted for this requirement (a turnover statement for "Bidder turnover", ...).
+    draft: ChecklistDraftOut | None = None
 
 
 class ChecklistCounts(BaseModel):
