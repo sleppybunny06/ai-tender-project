@@ -6,15 +6,16 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
 from app.annexures import steps
-from app.annexures.jobs import request_processing
+from app.annexures.checker import check_unfinished, current_checks
+from app.annexures.jobs import load_step_modules, request_processing
 from app.annexures.schemas import AnnexureOut, RerunIn
-from app.auth.deps import CurrentUser, SessionDep
+from app.auth.deps import CurrentUser, SessionDep, require_header_token
 from app.config import get_settings
 from app.files.routes import StoreDep
 from app.files.service import UploadRejected, clean_filename, extension, ingest_upload
@@ -30,7 +31,7 @@ def annexure_out(a: Annexure) -> AnnexureOut:
         id=a.id, title=a.title, source=a.source, tender_id=a.tender_id, extracted_item_id=a.extracted_item_id,
         tender_file_id=a.tender_file_id, stored_file_id=a.stored_file_id, parent_id=a.parent_id,
         page_from=a.page_from, page_to=a.page_to, steps=steps.as_list(a), items=a.items or [],
-        orphaned_edits=a.orphaned_edits or [], checks=a.checks or [], reading_mode=a.reading_mode,
+        orphaned_edits=a.orphaned_edits or [], checks=current_checks(a), reading_mode=a.reading_mode,
         signatory=a.signatory or {"kind": "profile"}, bid_document_id=a.bid_document_id,
         created_at=a.created_at, updated_at=a.updated_at,
     )
@@ -142,3 +143,10 @@ async def rerun_annexure(annexure_id: uuid.UUID, body: RerunIn, user: CurrentUse
     await session.commit()
     await session.refresh(a)
     return annexure_out(a)
+
+
+@router.post("/jobs/annexure-checks", dependencies=[Depends(require_header_token("X-Cron-Token", "cron_token"))])
+async def cron_annexure_checks(session: SessionDep) -> dict:
+    """The checker on a timer: finds annexures whose step is stuck or never started and restarts each once."""
+    load_step_modules()
+    return await check_unfinished(session)

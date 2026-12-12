@@ -25,6 +25,7 @@ AFTER_STEP: list[Callable[[AsyncSession, Annexure], Awaitable[None]]] = []
 
 async def request_processing(session: AsyncSession, a: Annexure, from_step: str = "read") -> None:
     steps.reset_from(a, from_step)
+    a.steps = {k: v for k, v in a.steps.items() if k != "_requeued"}  # a person's run again earns a fresh automatic restart
     await session.flush()
     await enqueue(session, JOB_KIND_ANNEXURE, {"annexure_id": str(a.id)})
 
@@ -46,7 +47,7 @@ def load_step_modules() -> None:
         importlib.import_module(f"app.annexures.{name}")
 
 
-STEP_MODULES = ("read", "identify", "match", "fill")
+STEP_MODULES = ("read", "identify", "match", "fill", "checker")
 
 
 async def run_annexure(session: AsyncSession, store: FileStore, annexure_id: uuid.UUID) -> None:
