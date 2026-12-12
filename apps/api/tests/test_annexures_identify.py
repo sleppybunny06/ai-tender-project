@@ -137,10 +137,12 @@ def test_unmatched_edit_becomes_orphan():
 
 
 def test_job_loads_every_step_module():
-    from app.annexures.jobs import STEP_MODULES, STEP_RUNNERS, load_step_modules
+    from app.annexures.jobs import AFTER_STEP, STEP_RUNNERS, load_step_modules
+    from app.annexures.steps import STEPS
 
     load_step_modules()
-    assert set(STEP_MODULES) <= set(STEP_RUNNERS)
+    assert set(STEPS) <= set(STEP_RUNNERS)  # every step has its runner
+    assert AFTER_STEP  # and the checker runs after each
 
 
 def test_form_pages_stop_at_the_next_form():
