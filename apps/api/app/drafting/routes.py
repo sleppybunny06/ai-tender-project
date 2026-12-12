@@ -8,7 +8,9 @@ matched from the library, ready to upload to the portal.
 """
 
 import dataclasses
+import hashlib
 import io
+import json
 import posixpath
 import re
 import uuid
@@ -22,11 +24,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
-from app.ai.client import AiError, ai_enabled
+from app.ai.bid_response import BidResponseIn, draft_bid_response
+from app.ai.client import AI_OFF, AiError, ai_enabled, ai_operation, note_reuse
+from app.ai.company_knowledge import company_knowledge
 from app.auth.deps import CurrentUser, SessionDep
 from app.company.routes import _get_or_create
 from app.annexures.read import form_pages
-from app.drafting.ai_draft import fill_form_with_ai
+from app.drafting.ai_draft import analyse_form, fill_form_with_ai
 from app.drafting.fill import BLANK, build_context, fill_form_text, fill_template, suggest_templates
 from app.drafting.render import Images, parse, safe_filename, to_docx, to_pdf
 from app.drafting.templates import BY_KEY, TEMPLATES
@@ -216,7 +220,8 @@ async def _create_from_form(session, store, company_id: uuid.UUID, user_id: uuid
     note = None
     if ai_enabled() and text.strip():
         try:
-            filled = await fill_form_with_ai(title, text, ctx)
+            async with ai_operation(session, "form_fill", company_id=company_id, tender_id=tender.id, user_id=user_id):
+                filled = await fill_form_with_ai(title, text, ctx)
             doc = BidDocument(
                 company_id=company_id, tender_id=tender.id, source="ai", title=filled.title.strip()[:300] or title,
                 body=filled.body, missing=filled.missing[:30], extracted_item_id=item.id, created_by=user_id,
@@ -236,6 +241,72 @@ async def _create_from_form(session, store, company_id: uuid.UUID, user_id: uuid
 
 
 # --- routes ----------------------------------------------------------------------------------------
+
+
+def _require_ai() -> None:
+    if not ai_enabled():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, AI_OFF)
+
+
+@router.post("/tenders/{tender_id}/forms/{item_id}/analysis")
+async def analyse_tender_form(tender_id: uuid.UUID, item_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep,
+                              force: bool = False) -> dict:
+    """Field-by-field analysis of one of the tender's forms (annexures): what each field asks, the suggested answer
+    with its sources, and what needs a person. Reused while the form text and the company's records are unchanged."""
+    _require_ai()
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    forms, _ = await _tender_texts(session, tender)
+    item = next((f for f in forms if f.id == item_id), None)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "form not found in this tender")
+    text, filename = await _form_text(session, store, item, forms)
+    ctx = build_context(await _profile(session, user.company_id), tender)
+    knowledge = await company_knowledge(session, user.company_id, closing_at=tender.closing_at)
+    key = hashlib.sha256(json.dumps([text, ctx, knowledge], sort_keys=True, default=str).encode()).hexdigest()
+    stored = ((tender.ai or {}).get("annexure_analysis") or {}).get(str(item.id)) or {}
+    try:
+        async with ai_operation(session, "annexure_analysis", company_id=user.company_id, tender_id=tender.id, user_id=user.id):
+            if not force and stored.get("key") == key:
+                note_reuse()
+                result = {**stored["result"], "reused": True}
+            else:
+                result = await analyse_form((item.text or "Tender form").strip()[:200], text, ctx, knowledge)
+                result.update(source={"file_name": filename, "page": item.page, "extracted_item_id": str(item.id)})
+                done = dict((tender.ai or {}).get("annexure_analysis") or {})
+                done[str(item.id)] = {"key": key, "result": result}
+                tender.ai = {**(tender.ai or {}), "annexure_analysis": done}
+    except AiError as exc:
+        await session.commit()  # keep the usage record
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    await session.commit()
+    return result
+
+
+@router.post("/tenders/{tender_id}/bid-response", status_code=status.HTTP_201_CREATED)
+async def create_bid_response(tender_id: uuid.UUID, body: BidResponseIn, user: CurrentUser, session: SessionDep) -> dict:
+    """Draft narrative sections of the bid (technical approach, methodology, experience, ...) from the tender and the
+    company's records, as a new bid document; every paragraph's sources are returned with it."""
+    _require_ai()
+    tender = await tender_or_404(session, user.company_id, tender_id)
+    ctx = build_context(await _profile(session, user.company_id), tender)
+    try:
+        async with ai_operation(session, "bid_response", company_id=user.company_id, tender_id=tender.id, user_id=user.id):
+            ai, text, inputs, evidence = await draft_bid_response(session, tender, body, ctx)
+    except AiError as exc:
+        await session.commit()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    doc = BidDocument(company_id=user.company_id, tender_id=tender.id, source="ai", title=(ai.title.strip() or "Technical bid")[:300],
+                      body=text, missing=inputs, created_by=user.id)
+    session.add(doc)
+    await session.flush()
+    responses = dict((tender.ai or {}).get("bid_responses") or {})
+    responses[str(doc.id)] = {"sections": list(body.sections), "evidence": evidence}
+    tender.ai = {**(tender.ai or {}), "bid_responses": responses}
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.created",
+                       entity_type="bid_document", entity_id=doc.id, details={"tender_id": str(tender.id), "source": "ai_response"})
+    await session.commit()
+    await session.refresh(doc)
+    return {"document": _out(doc).model_dump(mode="json"), "evidence": evidence, "inputs_needed": inputs}
 
 
 @router.get("/templates", response_model=list[TemplateOut])
