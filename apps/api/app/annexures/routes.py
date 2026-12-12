@@ -12,15 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
 from app.annexures import steps
-from app.annexures.checker import check_unfinished, current_checks
+from app.annexures.checker import check_and_store, check_unfinished, current_checks
 from app.annexures.jobs import load_step_modules, request_processing
-from app.annexures.schemas import AnnexureOut, RerunIn
+from app.annexures.schemas import AnnexureOut, AnnexurePatchIn, ItemPatchIn, RerunIn
 from app.auth.deps import CurrentUser, SessionDep, require_header_token
 from app.config import get_settings
 from app.files.routes import StoreDep
 from app.files.service import UploadRejected, clean_filename, extension, ingest_upload
 from app.files.store import FileStoreError
-from app.models import Annexure, ExtractedItem
+from app.models import Annexure, CompanyProfile, ExtractedItem, LibraryDocument
 from app.reading.queries import tender_or_404
 
 router = APIRouter(tags=["annexures"])
@@ -150,3 +150,103 @@ async def cron_annexure_checks(session: SessionDep) -> dict:
     """The checker on a timer: finds annexures whose step is stuck or never started and restarts each once."""
     load_step_modules()
     return await check_unfinished(session)
+
+
+STALE_MESSAGE = "Changed — fill again"
+
+
+def _mark_stale(a: Annexure, from_step: str) -> None:
+    """Steps from `from_step` on wait for the person to fill again; the tracker says why."""
+    steps.reset_from(a, from_step)
+    steps._set(a, from_step, message=STALE_MESSAGE)
+
+
+@router.patch("/annexures/{annexure_id}/items/{item_id}", response_model=AnnexureOut)
+async def edit_item(annexure_id: uuid.UUID, item_id: str, body: ItemPatchIn, user: CurrentUser, session: SessionDep) -> AnnexureOut:
+    a = await annexure_or_404(session, user.company_id, annexure_id)
+    items = [dict(i) for i in (a.items or [])]
+    item = next((i for i in items if i.get("id") == item_id), None)
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "item not found")
+    changes = body.model_dump(exclude_unset=True)
+    rematch = False
+    if "value" in changes:
+        value = (changes["value"] or "").strip()
+        item.update(value=value or None, source={"type": "person"} if value else None, edited_by_person=True,
+                    state="matched" if value else "needs_input")
+    if "rows" in changes and changes["rows"] is not None:
+        item.update(rows=[[str(c)[:500] for c in row] for row in changes["rows"]], source={"type": "person"}, edited_by_person=True,
+                    state="matched" if changes["rows"] else "needs_input")
+    if "library_document_id" in changes:
+        doc_id = changes["library_document_id"]
+        doc = await session.get(LibraryDocument, doc_id) if doc_id else None
+        if doc_id and (doc is None or doc.company_id != user.company_id or doc.removed_at is not None):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "library document not found")
+        expired = bool(doc and doc.valid_until and doc.valid_until < datetime.now(UTC).date())
+        item.update(library_document_id=str(doc.id) if doc else None, library_title=doc.title if doc else None, expired=expired,
+                    edited_by_person=True, state="matched" if doc and not expired else "needs_input")
+    if "selected_experience_ids" in changes:
+        if item.get("kind") != "table" or item.get("asks_for") != "experience":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only an experience table takes past works")
+        item.update(selected_experience_ids=list(dict.fromkeys(changes["selected_experience_ids"] or [])), edited_by_person=False)
+        rematch = True
+    if changes.get("state"):
+        item.update(state=changes["state"], edited_by_person=True)
+    a.items = items
+    if steps.state(a, "match") == "done" or rematch:
+        _mark_stale(a, "match" if rematch else "fill")
+    await check_and_store(session, a)
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="annexure.item_edited",
+                       entity_type="annexure", entity_id=a.id, details={"item": item_id, "fields": sorted(changes)})
+    await session.commit()
+    await session.refresh(a)
+    return annexure_out(a)
+
+
+@router.patch("/annexures/{annexure_id}", response_model=AnnexureOut)
+async def edit_annexure(annexure_id: uuid.UUID, body: AnnexurePatchIn, user: CurrentUser, session: SessionDep) -> AnnexureOut:
+    a = await annexure_or_404(session, user.company_id, annexure_id)
+    changes = body.model_dump(exclude_unset=True)
+    if body.signatory is not None:
+        if body.signatory.kind == "director":
+            profile = await session.scalar(select(CompanyProfile).where(CompanyProfile.company_id == user.company_id))
+            if body.signatory.index >= len((profile.directors if profile else None) or []):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "no such director on the Company page")
+        a.signatory = body.signatory.model_dump()
+        if steps.state(a, "match") in ("done", "attention"):
+            _mark_stale(a, "match")
+    if "page_from" in changes or "page_to" in changes:
+        page_from, page_to = changes.get("page_from", a.page_from), changes.get("page_to", a.page_to)
+        if page_from and page_to and page_to < page_from:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "the last page comes before the first")
+        a.page_from, a.page_to = page_from, page_to
+        _mark_stale(a, "read")
+    await check_and_store(session, a)
+    await session.commit()
+    await session.refresh(a)
+    return annexure_out(a)
+
+
+@router.post("/annexures/{annexure_id}/fill", response_model=AnnexureOut, status_code=status.HTTP_202_ACCEPTED)
+async def fill_again(annexure_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> AnnexureOut:
+    """Run the steps a change left waiting (from match when the signatory or chosen works changed, else from fill)."""
+    a = await annexure_or_404(session, user.company_id, annexure_id)
+    first = next((name for name in steps.STEPS if steps.state(a, name) != "done"), "fill")
+    await request_processing(session, a, first if steps.STEPS.index(first) < steps.STEPS.index("fill") else "fill")
+    await session.commit()
+    await session.refresh(a)
+    return annexure_out(a)
+
+
+@router.delete("/annexures/{annexure_id}/orphans/{index}", response_model=AnnexureOut)
+async def dismiss_orphan(annexure_id: uuid.UUID, index: int, user: CurrentUser, session: SessionDep) -> AnnexureOut:
+    a = await annexure_or_404(session, user.company_id, annexure_id)
+    orphans = list(a.orphaned_edits or [])
+    if not 0 <= index < len(orphans):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such edit")
+    orphans.pop(index)
+    a.orphaned_edits = orphans
+    await check_and_store(session, a)
+    await session.commit()
+    await session.refresh(a)
+    return annexure_out(a)

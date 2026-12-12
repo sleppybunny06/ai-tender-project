@@ -80,6 +80,7 @@ class FormOut(BaseModel):
     page: int | None
     filename: str | None
     drafted: bool
+    annexure_id: uuid.UUID | None = None  # the annexure this form is filled through
 
 
 class BidDocumentsOut(BaseModel):
@@ -256,8 +257,10 @@ async def tender_bid_documents(tender_id: uuid.UUID, user: CurrentUser, session:
         f.id: f.filename
         for f in await session.scalars(select(TenderFile).where(TenderFile.id.in_([i.tender_file_id for i in forms if i.tender_file_id])))
     } if forms else {}
+    annexures = await _annexures_by_item(session, tender)
     form_out = [
-        FormOut(extracted_item_id=i.id, title=i.text, page=i.page, filename=names.get(i.tender_file_id), drafted=i.id in drafted_forms)
+        FormOut(extracted_item_id=i.id, title=i.text, page=i.page, filename=names.get(i.tender_file_id),
+                drafted=i.id in drafted_forms or i.id in annexures, annexure_id=annexures[i.id].id if i.id in annexures else None)
         for i in forms
     ]
     _, present = await library_images(session, store, user.company_id, load=False)
@@ -286,19 +289,30 @@ async def create_bid_document(tender_id: uuid.UUID, body: CreateIn, user: Curren
     return _out(doc)
 
 
+async def _annexures_by_item(session: AsyncSession, tender: Tender) -> dict:
+    from app.models import Annexure
+
+    rows = await session.scalars(
+        select(Annexure).where(Annexure.tender_id == tender.id, Annexure.company_id == tender.company_id,
+                               Annexure.removed_at.is_(None), Annexure.extracted_item_id.is_not(None))
+    )
+    return {a.extracted_item_id: a for a in rows}
+
+
 async def prepare_bid_documents(session: AsyncSession, store: FileStore, tender: Tender, user_id: uuid.UUID | None) -> int:
-    """Draft every suggested template and every form of the tender that isn't drafted yet. Returns how many.
-    Drafts already there are left as they are. Flushes; the caller commits."""
+    """Draft every suggested template, and start the annexure workflow for every form of the tender that has
+    neither an annexure nor a draft yet. Returns how many. Drafts already there are left as they are. Flushes;
+    the caller commits."""
+    from app.annexures.routes import annexure_for_item
+
     drafts = await _drafts(session, tender.company_id, tender.id)
     forms, texts = await _tender_texts(session, tender)
     ctx = build_context(await _profile(session, tender.company_id), tender)
     have_templates = {d.template_key for d in drafts if d.template_key}
-    have_forms = {d.extracted_item_id for d in drafts if d.extracted_item_id}
     created = 0
-    for item in forms:
-        if item.id not in have_forms:
-            await _create_from_form(session, store, tender.company_id, user_id, tender, item, forms, ctx)
-            created += 1
+    for item in forms:  # an older draft of the form is replaced by the annexure's document in the bid pack
+        _, new = await annexure_for_item(session, item, user_id)
+        created += int(new)
     for key, _ in suggest_templates(texts):
         if key not in have_templates and not _covered_by_forms(key, forms):
             await _create_from_template(session, tender.company_id, user_id, tender, key, ctx)
@@ -362,6 +376,14 @@ async def refill_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: Ses
     ctx = build_context(await _profile(session, user.company_id), tender)
     if doc.template_key:
         doc.body, doc.missing = fill_template(BY_KEY[doc.template_key].body, ctx)
+    elif doc.source == "annexure":
+        from app.annexures.jobs import request_processing
+        from app.models import Annexure
+
+        annexure = await session.scalar(select(Annexure).where(Annexure.bid_document_id == doc.id))
+        if annexure is None or annexure.removed_at is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "the annexure this was filled from is no longer there")
+        await request_processing(session, annexure, "match")  # the profile may have changed: match and fill again
     elif doc.extracted_item_id and tender is not None:
         forms, _ = await _tender_texts(session, tender)
         item = next((f for f in forms if f.id == doc.extracted_item_id), None)
@@ -433,6 +455,10 @@ async def bid_pack(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep,
     """One ZIP: every draft as PDF, every library document the checklist matched, and a list of what's missing."""
     tender = await tender_or_404(session, user.company_id, tender_id)
     drafts = await _drafts(session, user.company_id, tender.id)
+    # A form filled through the annexure workflow replaces any older draft of the same form.
+    filled = {d.extracted_item_id for d in drafts if d.source == "annexure" and d.extracted_item_id}
+    drafts = [d for d in drafts if d.source == "annexure" or d.extracted_item_id not in filled]
+    annexures = [a for a in (await _annexures_by_item(session, tender)).values() if a.bid_document_id]
     checklist = await build_checklist(session, tender)
     buffer = io.BytesIO()
     readme = [f"Bid pack for: {tender.title}", f"Tender: {tender.reference_no or ''} ({tender.portal_ref})", ""]
@@ -443,8 +469,33 @@ async def bid_pack(tender_id: uuid.UUID, user: CurrentUser, session: SessionDep,
             zf.writestr(name, await _render(session, store, user, doc, "pdf"))
             blanks = doc.body.count(BLANK)
             readme.append(f"  {name}" + (f"   <- {blanks} blank(s) to fill" if blanks else "") + ("" if doc.status == "final" else "   (draft)"))
-        readme += ["", "DOCUMENTS from the company library:"]
         added: set[uuid.UUID] = set()
+        attached = []
+        for annexure in annexures:
+            for item in annexure.items or []:
+                if item.get("kind") != "attachment" or not item.get("library_document_id"):
+                    continue
+                library_doc = await session.get(LibraryDocument, uuid.UUID(item["library_document_id"]))
+                if library_doc is None or library_doc.company_id != user.company_id or library_doc.removed_at is not None:
+                    continue
+                if library_doc.id in added:
+                    continue
+                stored = await session.get(StoredFile, library_doc.stored_file_id)
+                try:
+                    data = await store.get(stored.storage_key) if stored else None
+                except FileStoreError:
+                    data = None
+                if data is None:
+                    readme.append(f"  (could not fetch {library_doc.title})")
+                    continue
+                ext = posixpath.splitext(stored.original_name)[1].lower() or ".pdf"
+                name = f"Attachments/{safe_filename(f'{library_doc.doc_type} - {library_doc.title}', ext.lstrip('.'))}"
+                zf.writestr(name, data)
+                added.add(library_doc.id)
+                attached.append(f"  {name}   (for: {annexure.title[:60]} — {item.get('label', '')[:60]})")
+        if attached:
+            readme += ["", "ATTACHMENTS the annexures ask for (from the company library):", *attached]
+        readme += ["", "DOCUMENTS from the company library:"]
         n = 0
         for entry in checklist.entries:
             if entry.status != "present" or entry.document is None or entry.document.id in added:

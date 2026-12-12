@@ -135,14 +135,12 @@ async def test_prepare_all_then_edit_download_and_pack(fclient, admin_user, auth
     tender = await setup(fclient, h, session, company, store)
     prepared = (await fclient.post(f"/tenders/{tender.id}/bid-documents/prepare", headers=h)).json()
     drafts = prepared["drafts"]
-    assert len(drafts) == 1 + len(prepared["suggestions"])  # the form plus every suggestion
+    assert len(drafts) == len(prepared["suggestions"])  # every suggestion; the tender's own form goes to the annexure workflow
     assert all(s["drafted"] for s in prepared["suggestions"]) and prepared["forms"][0]["drafted"]
+    assert prepared["forms"][0]["annexure_id"]
     again = (await fclient.post(f"/tenders/{tender.id}/bid-documents/prepare", headers=h)).json()
     assert len(again["drafts"]) == len(drafts)  # nothing drafted twice
-
-    form = next(d for d in drafts if d["source"] == "tender_form")
-    assert "Name of the Bidder: DEMO IT SOLUTIONS (OPC) PRIVATE LIMITED" in form["body"]
-    assert "page 2" in form["body"]
+    assert again["forms"][0]["annexure_id"] == prepared["forms"][0]["annexure_id"]
     letter = next(d for d in drafts if d["template_key"] == "covering_letter")
     assert "JH/IT/2026/12" in letter["body"] and "50,000" in letter["body"] and "120 days" in letter["body"]
     assert letter["missing"] == []

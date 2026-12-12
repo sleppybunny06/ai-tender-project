@@ -235,7 +235,7 @@ class BidDocument(TimestampMixin, Base):
     company_id: Mapped[uuid.UUID] = company_fk()
     tender_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenders.id"))
     template_key: Mapped[str | None] = mapped_column(String(60))
-    source: Mapped[str] = mapped_column(String(20))  # template | tender_form | ai
+    source: Mapped[str] = mapped_column(String(20))  # template | tender_form | ai | annexure
     title: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
     missing: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
