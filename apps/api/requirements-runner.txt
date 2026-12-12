@@ -1,3 +1,5 @@
 httpx>=0.27
 beautifulsoup4>=4.12
 lxml>=5.3
+# Windows has no system time-zone database; zoneinfo needs this for Asia/Kolkata (sources/parsing.py).
+tzdata>=2024.1
