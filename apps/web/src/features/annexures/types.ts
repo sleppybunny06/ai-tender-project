@@ -1,7 +1,8 @@
 // The annexure workflow: an annexure on its way from a file to a filled Word/PDF document (app/annexures).
 
 export type StepName = "read" | "identify" | "match" | "fill" | "ready";
-export type StepState = "waiting" | "running" | "done" | "failed" | "attention";
+// stale: a person changed something; the step waits for "Fill again".
+export type StepState = "waiting" | "running" | "done" | "failed" | "attention" | "stale";
 
 export interface AnnexureStep {
   name: StepName;

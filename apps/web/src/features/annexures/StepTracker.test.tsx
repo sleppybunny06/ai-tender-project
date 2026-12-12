@@ -23,4 +23,10 @@ describe("StepTracker", () => {
     render(<StepTracker steps={steps({}, { ready: "Word and PDF ready for review." })} />);
     expect(screen.getByText("Word and PDF ready for review.")).toBeInTheDocument();
   });
+
+  it("shows a step waiting for the person to fill again", () => {
+    render(<StepTracker steps={steps({ fill: "stale", ready: "waiting" }, { fill: "Changed — fill again" })} />);
+    expect(screen.getByRole("listitem", { name: "Filled: changed, fill again" })).toBeInTheDocument();
+    expect(screen.getByText("Changed — fill again")).toBeInTheDocument();
+  });
 });

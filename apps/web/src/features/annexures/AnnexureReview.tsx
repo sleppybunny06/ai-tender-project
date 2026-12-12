@@ -44,6 +44,7 @@ export function AnnexureReview({ id }: { id: string }) {
   const { data: profile } = useSWR<Profile, ApiError>("company/profile", fetcher);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [final, setFinal] = useState(false);
 
   async function run(label: string, fn: () => Promise<Annexure | void>) {
     setBusy(label);
@@ -81,6 +82,15 @@ export function AnnexureReview({ id }: { id: string }) {
         signatory: value === "profile" ? { kind: "profile" } : { kind: "director", index: Number(value.split(":")[1]) },
       }),
     );
+  const restartFrom = problemsToRestart(a);
+  const runAgain = () => run("rerun", () => apiSend<Annexure>("POST", `${key}/rerun`, { from_step: restartFrom }));
+  const markFinal = () =>
+    run("final", async () => {
+      await apiSend("PATCH", `bid-documents/${encodeURIComponent(a.bid_document_id ?? "")}`, { status: "final" });
+      setFinal(true);
+    });
+  const setPages = (pageFrom: number | null, pageTo: number | null) =>
+    run("pages", () => apiSend<Annexure>("PATCH", key, { page_from: pageFrom, page_to: pageTo }));
   const dropOrphan = (index: number) => run(`orphan:${index}`, () => apiSend<Annexure>("DELETE", `${key}/orphans/${index}`));
   const problems = [...a.checks].sort((x, y) => (x.severity === y.severity ? 0 : x.severity === "error" ? -1 : 1));
 
@@ -100,6 +110,11 @@ export function AnnexureReview({ id }: { id: string }) {
             <StepTracker steps={a.steps} />
           </div>
           <div className="flex flex-wrap gap-2">
+            {restartFrom && (
+              <Button variant="secondary" onClick={runAgain} disabled={busy !== null}>
+                {busy === "rerun" ? "Starting…" : "Run again"}
+              </Button>
+            )}
             <Button onClick={fillAgain} disabled={busy !== null || working}>
               {busy === "fill" ? "Starting…" : "Fill again"}
             </Button>
@@ -109,6 +124,11 @@ export function AnnexureReview({ id }: { id: string }) {
             <Button variant="secondary" onClick={() => download("pdf")} disabled={busy !== null || !a.bid_document_id}>
               {busy === "pdf" ? "Preparing…" : "Download PDF"}
             </Button>
+            {a.bid_document_id && (
+              <Button variant="ghost" onClick={markFinal} disabled={busy !== null || final}>
+                {final ? "Marked final" : "Mark final"}
+              </Button>
+            )}
           </div>
         </div>
         {actionError && (
@@ -117,6 +137,7 @@ export function AnnexureReview({ id }: { id: string }) {
           </p>
         )}
         {problems.length > 0 && <Problems problems={problems} />}
+        <Pages key={`${a.page_from}-${a.page_to}`} from={a.page_from} to={a.page_to} busy={busy !== null || working} onSave={setPages} />
       </Card>
 
       {a.orphaned_edits.length > 0 && (
@@ -147,7 +168,8 @@ export function AnnexureReview({ id }: { id: string }) {
             <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">{title}</h2>
             <div className="mt-3 divide-y divide-line-soft">
               {items.map((item) => (
-                <div key={item.id} className="py-3">
+                // Keyed by what the server holds, so values matched after the page opened replace the empty inputs.
+                <div key={`${item.id}:${itemVersion(item)}`} className="py-3">
                   {kind === "field" && <FieldRow item={item} busy={busy !== null} onSave={(body) => patchItem(item, body)} />}
                   {kind === "table" && <TableItem item={item} experience={profile?.experience ?? []} busy={busy !== null} onSave={(body) => patchItem(item, body)} />}
                   {kind === "declaration" && <Quote item={item} />}
@@ -161,6 +183,46 @@ export function AnnexureReview({ id }: { id: string }) {
           </Card>
         );
       })}
+    </div>
+  );
+}
+
+const itemVersion = (i: AnnexureItem) =>
+  JSON.stringify([i.value, i.state, i.rows, i.picked, i.selected_experience_ids, i.library_document_id, i.expired, i.signer]);
+
+const RESTART_CODES = new Set(["stalled", "not_started", "failed", "render_failed", "needs_attention", "no_text", "no_items"]);
+
+/** The step to run again when one is stuck, failed or needs attention; null when nothing is wrong that way. */
+function problemsToRestart(a: Annexure): string | null {
+  const problem = a.checks.find((c) => RESTART_CODES.has(c.code) && c.step);
+  if (problem?.step) return problem.step;
+  const step = a.steps.find((s) => s.state === "failed" || s.state === "attention");
+  return step ? step.name : null;
+}
+
+function Pages({ from, to, busy, onSave }: { from: number | null; to: number | null; busy: boolean; onSave: (f: number | null, t: number | null) => void }) {
+  const [first, setFirst] = useState(from?.toString() ?? "");
+  const [last, setLast] = useState(to?.toString() ?? "");
+  const num = (v: string) => (v.trim() && Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const dirty = first !== (from?.toString() ?? "") || last !== (to?.toString() ?? "");
+  return (
+    <div className="mt-5 flex flex-wrap items-end gap-2 text-[12.5px]">
+      <div>
+        <label htmlFor="pages-first" className="mb-1 block text-ink-2">
+          First page
+        </label>
+        <Input id="pages-first" inputMode="numeric" className="w-20" value={first} onChange={(e) => setFirst(e.target.value)} />
+      </div>
+      <div>
+        <label htmlFor="pages-last" className="mb-1 block text-ink-2">
+          Last page
+        </label>
+        <Input id="pages-last" inputMode="numeric" className="w-20" value={last} onChange={(e) => setLast(e.target.value)} />
+      </div>
+      <Button size="sm" variant="ghost" disabled={busy || !dirty} onClick={() => onSave(num(first), num(last))}>
+        Use these pages
+      </Button>
+      <span className="pb-1.5 text-ink-3">Changing the pages reads the annexure again; press Fill again after.</span>
     </div>
   );
 }

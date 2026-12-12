@@ -58,4 +58,27 @@ describe("DirectorsExperience", () => {
     await waitFor(() => expect(accepted).toBe(true));
     expect(await screen.findByText("1,20,00,000")).toBeInTheDocument();
   });
+
+  it("edits a past work and keeps its id", async () => {
+    const profile = { ...companyProfile(), directors: [], experience: [WORK] };
+    let put: Record<string, unknown> | null = null;
+    server.use(
+      http.get(backend("company/profile"), () => HttpResponse.json(profile)),
+      http.get(backend("company/list-suggestions"), () => HttpResponse.json([])),
+      http.put(backend("company/profile"), async ({ request }) => {
+        put = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...profile, experience: put.experience });
+      }),
+    );
+    renderWithSWR(<DirectorsExperience />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit past work JUIDCO" }));
+    const value = screen.getByLabelText("Order value (Rs)");
+    expect(value).toHaveValue("12000000");
+    await user.clear(value);
+    await user.type(value, "12500000");
+    await user.click(screen.getByRole("button", { name: "Save past work" }));
+    await waitFor(() => expect(put).not.toBeNull());
+    expect(put!.experience).toEqual([expect.objectContaining({ id: "w1", client: "JUIDCO", order_value_inr: "12500000", completion_date: "2025-11-07" })]);
+  });
 });

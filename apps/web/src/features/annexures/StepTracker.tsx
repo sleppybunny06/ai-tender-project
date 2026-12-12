@@ -1,7 +1,7 @@
 import { cx } from "@/components/ui";
 import type { AnnexureStep, StepState } from "./types";
 
-const STATE_TEXT: Record<StepState, string> = { waiting: "waiting", running: "in progress", done: "done", failed: "failed", attention: "needs you" };
+const STATE_TEXT: Record<StepState, string> = { waiting: "waiting", running: "in progress", done: "done", failed: "failed", attention: "needs you", stale: "changed, fill again" };
 
 const DOT: Record<StepState, string> = {
   done: "border-ok bg-ok text-white",
@@ -9,12 +9,14 @@ const DOT: Record<StepState, string> = {
   waiting: "border-line bg-white text-ink-3",
   failed: "border-bad bg-bad text-white",
   attention: "border-marigold bg-marigold text-white",
+  stale: "border-marigold bg-white text-[#8a5600]",
 };
 
 function Mark({ state, n }: { state: StepState; n: number }) {
   if (state === "done") return <path d="M4.5 8.5l2.5 2.5 4.5-5.5" />;
   if (state === "failed") return <path d="M5 5l6 6M11 5l-6 6" />;
   if (state === "attention") return <path d="M8 4.5v4.5M8 11.25v.25" />;
+  if (state === "stale") return <path d="M5 8h6" />;
   if (state === "running") return <circle cx="8" cy="8" r="2.25" className="animate-pulse" fill="currentColor" />;
   return (
     <text x="8" y="11" textAnchor="middle" fontSize="8" fill="currentColor" stroke="none">
@@ -47,7 +49,7 @@ export function StepTracker({ steps, compact = false }: { steps: AnnexureStep[];
         ))}
       </ol>
       {!compact && current.message && (
-        <p className={cx("mt-2 text-[12.5px]", current.state === "failed" ? "text-bad" : current.state === "attention" ? "text-[#8a5600]" : "text-ink-2")}>
+        <p className={cx("mt-2 text-[12.5px]", current.state === "failed" ? "text-bad" : current.state === "attention" || current.state === "stale" ? "text-[#8a5600]" : "text-ink-2")}>
           {current.message}
         </p>
       )}

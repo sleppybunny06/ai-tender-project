@@ -35,6 +35,7 @@ export function DirectorsExperience() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<"director" | "work" | null>(null);
+  const [editingWork, setEditingWork] = useState<string | null>(null);
 
   if (!profile) return null;
   const directors = profile.directors ?? [];
@@ -157,11 +158,26 @@ export function DirectorsExperience() {
                     {w.completion_date ? `completed ${w.completion_date}` : <span className="text-[#8a5600]">no completion date</span>}
                   </span>
                 </span>
-                <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save({ experience: experience.filter((x) => x.id !== w.id) }, `rm-w:${w.id}`)} aria-label={`Remove past work ${w.client}`}>
-                  Remove
-                </Button>
+                <span className="flex shrink-0 gap-1">
+                  <Button size="sm" variant="ghost" disabled={busy !== null || adding !== null} onClick={() => setEditingWork(w.id)} aria-label={`Edit past work ${w.client}`}>
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save({ experience: experience.filter((x) => x.id !== w.id) }, `rm-w:${w.id}`)} aria-label={`Remove past work ${w.client}`}>
+                    Remove
+                  </Button>
+                </span>
               </li>
             ))}
+            {editingWork && (
+              <li>
+                <WorkForm
+                  initial={experience.find((x) => x.id === editingWork)}
+                  busy={busy !== null}
+                  onCancel={() => setEditingWork(null)}
+                  onSave={async (w) => (await save({ experience: experience.map((x) => (x.id === w.id ? w : x)) }, "edit-w")) && setEditingWork(null)}
+                />
+              </li>
+            )}
           </ul>
           {adding === "work" && (
             <WorkForm busy={busy !== null} onCancel={() => setAdding(null)} onSave={async (w) => (await save({ experience: [...experience, w] }, "add-w")) && setAdding(null)} />
@@ -211,14 +227,18 @@ function DirectorForm({ busy, onSave, onCancel }: { busy: boolean; onSave: (d: D
   );
 }
 
-function WorkForm({ busy, onSave, onCancel }: { busy: boolean; onSave: (w: ExperienceEntry) => void; onCancel: () => void }) {
-  const [v, setV] = useState({ client: "", work: "", order_no: "", order_date: "", completion_date: "", value: "", completed: "" });
+function WorkForm({ initial, busy, onSave, onCancel }: { initial?: ExperienceEntry; busy: boolean; onSave: (w: ExperienceEntry) => void; onCancel: () => void }) {
+  const [v, setV] = useState({
+    client: initial?.client ?? "", work: initial?.work ?? "", order_no: initial?.order_no ?? "", order_date: initial?.order_date ?? "",
+    completion_date: initial?.completion_date ?? "", value: initial?.order_value_inr ?? "", completed: initial?.completed_value_inr ?? "",
+  });
   const set = (k: keyof typeof v) => (x: string) => setV((s) => ({ ...s, [k]: x }));
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!v.client.trim() || !v.work.trim()) return;
     onSave({
-      id: crypto.randomUUID().replaceAll("-", ""), client: v.client.trim(), work: v.work.trim(), order_no: blank(v.order_no),
+      // Editing keeps the id (annexures that chose this work still find it) and the documents it came from.
+      ...(initial ?? {}), id: initial?.id ?? crypto.randomUUID().replaceAll("-", ""), client: v.client.trim(), work: v.work.trim(), order_no: blank(v.order_no),
       order_date: blank(v.order_date), completion_date: blank(v.completion_date), order_value_inr: blank(v.value),
       completed_value_inr: blank(v.completed), status: v.completion_date ? "completed" : null,
     });

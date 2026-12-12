@@ -119,4 +119,50 @@ describe("AnnexureReview", () => {
     await user.selectOptions(await screen.findByLabelText("Who signs"), "director:1");
     await waitFor(() => expect(patched).toEqual({ signatory: { kind: "director", index: 1 } }));
   });
+  it("shows values matched after the page opened", async () => {
+    let matched = false;
+    server.use(http.get(backend("annexures/a1"), () => {
+      const items = ITEMS.map((i) => (i.id === "f3" && matched ? { ...i, value: "U72200JH2016PTC000001", state: "matched" as const, source: { type: "profile" } } : i));
+      return HttpResponse.json(annexure({ items, steps: matched ? steps() : steps({ match: "running", fill: "waiting", ready: "waiting" }) }));
+    }));
+    renderWithSWR(<AnnexureReview id="a1" />);
+    expect(await screen.findByLabelText("CIN")).toHaveValue("");
+    matched = true;
+    expect(await screen.findByDisplayValue("U72200JH2016PTC000001", {}, { timeout: 6000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save CIN" })).not.toBeInTheDocument();
+  }, 10000);
+
+  it("runs a stuck step again, sets the pages and marks the document final", async () => {
+    serve(annexure({
+      items: ITEMS, page_from: 3, page_to: 4,
+      steps: steps({ identify: "running", match: "waiting", fill: "waiting", ready: "waiting" }),
+      checks: [{ code: "stalled", severity: "error", step: "identify", message: "Identified has been running for 12 minutes.", action: "Run again." }],
+    }));
+    const sent: Record<string, unknown> = {};
+    server.use(
+      http.post(backend("annexures/a1/rerun"), async ({ request }) => {
+        sent.rerun = await request.json();
+        return HttpResponse.json(annexure({ items: ITEMS, page_from: 3, page_to: 4 }), { status: 202 });
+      }),
+      http.patch(backend("annexures/a1"), async ({ request }) => {
+        sent.pages = await request.json();
+        return HttpResponse.json(annexure({ items: ITEMS }));
+      }),
+      http.patch(backend("bid-documents/b1"), async ({ request }) => {
+        sent.final = await request.json();
+        return HttpResponse.json({});
+      }),
+    );
+    renderWithSWR(<AnnexureReview id="a1" />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(sent.rerun).toEqual({ from_step: "identify" }));
+    const last = await screen.findByLabelText("Last page");
+    await user.clear(last);
+    await user.type(last, "5");
+    await user.click(screen.getByRole("button", { name: "Use these pages" }));
+    await waitFor(() => expect(sent.pages).toEqual({ page_from: 3, page_to: 5 }));
+    await user.click(screen.getByRole("button", { name: "Mark final" }));
+    await waitFor(() => expect(sent.final).toEqual({ status: "final" }));
+  });
 });
