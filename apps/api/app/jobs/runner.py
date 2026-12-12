@@ -18,6 +18,7 @@ from app.drafting.jobs import JOB_KIND_PREPARE, run_preparing
 from app.jobs.queue import claim_next, fail, finish
 from app.library.reading import JOB_KIND_LIBRARY_READ, run_library_reading
 from app.reading.pipeline import JOB_KIND_READ, run_reading
+from app.annexures.jobs import JOB_KIND_ANNEXURE, run_annexure
 
 log = logging.getLogger(__name__)
 KEEP_AWAKE_SECONDS = 300
@@ -51,6 +52,10 @@ async def _index_handler(session: AsyncSession, payload: dict) -> None:
         await index_tender(session, get_file_store(), tender)
 
 
+async def _annexure_handler(session: AsyncSession, payload: dict) -> None:
+    await run_annexure(session, get_file_store(), uuid.UUID(payload["annexure_id"]))
+
+
 HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
     JOB_KIND_CRAWL: _crawl_handler,
     JOB_KIND_READ: _read_handler,
@@ -58,6 +63,7 @@ HANDLERS: dict[str, Callable[[AsyncSession, dict], Awaitable[None]]] = {
     JOB_KIND_INDEX: _index_handler,
     JOB_KIND_LIBRARY_READ: _library_read_handler,
     JOB_KIND_PREPARE: _prepare_handler,
+    JOB_KIND_ANNEXURE: _annexure_handler,
 }
 
 
