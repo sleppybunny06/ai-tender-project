@@ -5,11 +5,12 @@ import { useId, useState } from "react";
 import useSWR from "swr";
 import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, SectionTitle, Textarea, cx } from "@/components/ui";
 import { type ApiError, apiDownload, apiSend, fetcher } from "@/lib/api";
+import { goTo } from "@/lib/navigate";
 import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
 
-const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI" };
+const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI", annexure: "Annexure" };
 
-function fileName(title: string, ext: string) {
+export function fileName(title: string, ext: string) {
   return `${title.replace(/[^A-Za-z0-9 ._()-]+/g, "").trim().slice(0, 80) || "document"}.${ext}`;
 }
 
@@ -53,6 +54,11 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
   };
   const download = (doc: BidDocument, format: "pdf" | "docx") =>
     run(`${format}:${doc.id}`, () => apiDownload(`bid-documents/${encodeURIComponent(doc.id)}/file?format=${format}`, fileName(doc.title, format)));
+  const fillForm = (extractedItemId: string) =>
+    run(`form:${extractedItemId}`, async () => {
+      const a = await apiSend<{ id: string }>("POST", `tenders/${encodeURIComponent(tenderId)}/annexures/from-item/${encodeURIComponent(extractedItemId)}`);
+      goTo(`/annexures/${a.id}`);
+    });
   const pack = () => run("pack", () => apiDownload(`tenders/${encodeURIComponent(tenderId)}/bid-pack`, fileName(`Bid pack ${portalRef ?? ""}`, "zip")));
 
   if (error) return <ErrorPanel message={error.detail} onRetry={() => mutate()} />;
@@ -88,9 +94,7 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
 
       <div className="mt-4 space-y-1.5 text-[12.5px] text-ink-2">
         <p>
-          {data.ai
-            ? "The tender's own forms are filled by AI from the profile; anything it can't find is left blank."
-            : "The tender's own forms are copied from its documents and their name, address and registration lines are filled in. With AI switched on, whole forms are filled."}
+          The tender&apos;s own forms (annexures) are read, matched to your company&apos;s details and filled step by step on their own page; anything it can&apos;t find is left as a highlighted blank.
         </p>
         {missingImages.length > 0 && (
           <p>
@@ -153,28 +157,40 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
         />
       )}
 
-      {(data.forms.some((f) => !f.drafted) || data.suggestions.some((s) => !s.drafted)) && (
+      <div className="mt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[13px] font-medium text-ink">The tender&apos;s annexures</h3>
+          <Link href={`/annexures?tender_id=${encodeURIComponent(tenderId)}`} className="text-[12.5px] text-ink-2 underline underline-offset-2 hover:text-ink">
+            Upload annexure
+          </Link>
+        </div>
+        {data.forms.length === 0 ? (
+          <p className="mt-2 text-[12.5px] text-ink-2">No forms found in the tender&apos;s documents. Upload an annexure to fill it.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {data.forms.map((f) => (
+              <li key={f.extracted_item_id} className="flex items-start justify-between gap-3 text-[13px]">
+                <span className="text-ink-2">
+                  <span className="text-ink">{f.title}</span>
+                  {f.filename ? ` · ${f.filename}${f.page ? `, page ${f.page}` : ""}` : ""}
+                </span>
+                {f.annexure_id ? (
+                  <Link href={`/annexures/${f.annexure_id}`} aria-label={`Open ${f.title}`} className="shrink-0 text-[12.5px] font-medium text-accent hover:underline">
+                    Open
+                  </Link>
+                ) : (
+                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => fillForm(f.extracted_item_id)} aria-label={`Fill ${f.title}`}>
+                    {busy === `form:${f.extracted_item_id}` ? "Starting…" : "Fill this annexure"}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {data.suggestions.some((s) => !s.drafted) && (
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
-          {data.forms.some((f) => !f.drafted) && (
-            <div>
-              <h3 className="text-[13px] font-medium text-ink">The tender&apos;s own forms</h3>
-              <ul className="mt-2 space-y-2">
-                {data.forms
-                  .filter((f) => !f.drafted)
-                  .map((f) => (
-                    <li key={f.extracted_item_id} className="flex items-start justify-between gap-3 text-[13px]">
-                      <span className="text-ink-2">
-                        <span className="text-ink">{f.title}</span>
-                        {f.filename ? ` · ${f.filename}${f.page ? `, page ${f.page}` : ""}` : ""}
-                      </span>
-                      <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => draft({ extracted_item_id: f.extracted_item_id }, `form:${f.extracted_item_id}`)}>
-                        {busy === `form:${f.extracted_item_id}` ? "Drafting…" : "Draft"}
-                      </Button>
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
           {data.suggestions.some((s) => !s.drafted) && (
             <div>
               <h3 className="text-[13px] font-medium text-ink">Suggested from the template library</h3>

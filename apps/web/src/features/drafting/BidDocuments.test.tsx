@@ -58,6 +58,33 @@ describe("BidDocuments", () => {
     expect(screen.queryByRole("button", { name: /Prepare all/ })).not.toBeInTheDocument();
   });
 
+  it("fills the tender's own forms through the annexure workflow", async () => {
+    const { goTo } = await import("@/lib/navigate");
+    let started = false;
+    server.use(
+      http.get(backend(KEY), () =>
+        HttpResponse.json({
+          ...empty,
+          forms: [
+            { ...empty.forms[0], drafted: true, annexure_id: "a1" },
+            { extracted_item_id: "x2", title: "Annexure-F: Experience", page: 9, filename: "nit.pdf", drafted: false, annexure_id: null },
+          ],
+        }),
+      ),
+      http.post(backend("tenders/t1/annexures/from-item/x2"), () => {
+        started = true;
+        return HttpResponse.json({ id: "a2" }, { status: 201 });
+      }),
+    );
+    renderWithSWR(<BidDocuments tenderId="t1" />);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("link", { name: "Open Annexure-C: Bidder's particulars" })).toHaveAttribute("href", "/annexures/a1");
+    expect(screen.getByRole("link", { name: "Upload annexure" })).toHaveAttribute("href", "/annexures?tender_id=t1");
+    await user.click(screen.getByRole("button", { name: "Fill Annexure-F: Experience" }));
+    await waitFor(() => expect(started).toBe(true));
+    expect(goTo).toHaveBeenCalledWith("/annexures/a2");
+  });
+
   it("reviews a draft and marks it final", async () => {
     let patched: unknown = null;
     server.use(
