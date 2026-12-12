@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { Logo } from "@/components/brand";
+import { GoogleSignIn } from "@/features/auth/GoogleSignIn";
 import { LoginForm } from "@/features/auth/LoginForm";
+import { firebaseWebConfig } from "@/lib/firebase";
 
 export const metadata = { title: "Sign in · Tender Desk" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const { next } = await searchParams;
+  const google = firebaseWebConfig() !== null;
   return (
     <div className="grid min-h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <div className="flex flex-col px-6 py-6 sm:px-10">
@@ -17,7 +20,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
         <main className="mx-auto flex w-full max-w-[380px] flex-1 flex-col justify-center py-12">
           <h1 className="text-title-sm font-semibold text-ink">Sign in</h1>
-          <p className="mb-8 mt-2 text-[14px] leading-relaxed text-ink-2">Use the account your admin created for you.</p>
+          <p className="mb-8 mt-2 text-[14px] leading-relaxed text-ink-2">
+            {google ? "Use your Google account or the account your admin created for you." : "Use the account your admin created for you."}
+          </p>
+          {google && <GoogleSignIn next={next} />}
           <LoginForm next={next} />
         </main>
         <p className="text-[12.5px] text-ink-3">Forgot your password? Ask your admin to reset it.</p>
