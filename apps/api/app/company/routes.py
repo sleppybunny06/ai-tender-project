@@ -42,6 +42,9 @@ async def get_profile(user: CurrentUser, session: SessionDep) -> CompanyProfile:
 async def put_profile(body: CompanyProfileIn, user: CurrentUser, session: SessionDep) -> CompanyProfile:
     profile, _ = await _get_or_create(session, user.company_id)
     new_values = body.model_dump(mode="json")  # turnover amounts become strings, exactly as stored
+    for kept in ("directors", "experience"):  # lists left out of the request stay as they are
+        if kept not in body.model_fields_set:
+            new_values.pop(kept)
     changed = sorted(field for field, value in new_values.items() if getattr(profile, field) != value)
     for field in changed:
         setattr(profile, field, new_values[field])

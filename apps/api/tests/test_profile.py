@@ -176,6 +176,17 @@ async def test_put_profile_saves_directors_and_experience(client, admin_user, au
     assert again.json()["experience"][0]["id"] == work["id"]
 
 
+async def test_put_without_the_lists_keeps_them(client, admin_user, auth_headers):
+    """A client that doesn't send directors or past works (an older page) must not wipe them."""
+    h = auth_headers(admin_user)
+    await client.put("/company/profile", headers=h, json={"legal_name": "Demo Ltd", "directors": [DIRECTOR], "experience": [WORK]})
+    r = await client.put("/company/profile", headers=h, json={"legal_name": "Demo Ltd", "pan": "AAPFU0939F"})
+    assert r.status_code == 200, r.text
+    assert [d["name"] for d in r.json()["directors"]] == ["A. Kumar"] and len(r.json()["experience"]) == 1
+    cleared = await client.put("/company/profile", headers=h, json={"legal_name": "Demo Ltd", "directors": []})
+    assert cleared.json()["directors"] == [] and len(cleared.json()["experience"]) == 1
+
+
 async def test_experience_amounts_are_cleaned(client, admin_user, auth_headers):
     h = auth_headers(admin_user)
     r = await client.put("/company/profile", headers=h, json={"experience": [WORK]})
