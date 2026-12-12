@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
 from docx.shared import Mm, Pt
 
 from app.drafting.fill import BLANK, indian_amount
@@ -112,16 +112,27 @@ th { background-color: #eeeeee; font-weight: bold; text-align: left; }
 .sig { margin-top: 18pt; }
 .sig p { margin: 0 0 2pt 0; text-align: left; }
 .letterhead { margin-bottom: 10pt; }
+.blank { background-color: #fff176; }
+table.review td { border: 1pt solid #b45309; background-color: #fffbeb; font-size: 9.5pt; padding: 5pt 7pt; }
 """
 
 
 def _cell(text: str) -> str:
-    return html.escape(text).replace("\n", "<br/>")
+    """Escaped text; blanks still to fill are highlighted for the person reviewing."""
+    return html.escape(text).replace("\n", "<br/>").replace(BLANK, f'<span class="blank">{BLANK}</span>')
 
 
-def to_html(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True) -> str:
+def _review_html(review: list[str]) -> str:
+    lines = "".join(f"<br/>&#8226; {html.escape(line)}" for line in review)
+    return f'<table class="review"><tr><td><b>Before submitting</b>{lines}</td></tr></table>'
+
+
+def to_html(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True,
+            review: list[str] | None = None) -> str:
     images = images or Images()
     parts: list[str] = []
+    if review:
+        parts.append(_review_html(review))
     if letterhead and images.letterhead:
         parts.append('<div class="letterhead"><img src="letterhead" width="495"/></div>')
     for block in blocks:
@@ -155,14 +166,15 @@ def to_html(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
-def to_pdf(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True) -> bytes:
+def to_pdf(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True,
+           review: list[str] | None = None) -> bytes:
     images = images or Images()
     archive = pymupdf.Archive()
     for name in ("letterhead", "signature", "seal"):
         data = getattr(images, name)
         if data:
             archive.add(data, name)
-    story = pymupdf.Story(html=to_html(blocks, ctx, turnover, images, letterhead), user_css=_CSS, archive=archive)
+    story = pymupdf.Story(html=to_html(blocks, ctx, turnover, images, letterhead, review), user_css=_CSS, archive=archive)
     buffer = io.BytesIO()
     writer = pymupdf.DocumentWriter(buffer)
     page = pymupdf.paper_rect("a4")
@@ -190,7 +202,30 @@ def _picture(run_parent, data: bytes, width_mm: float | None = None, height_mm: 
         pass
 
 
-def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True) -> bytes:
+def _add_text(paragraph, text: str, bold: bool = False) -> None:
+    """Runs for the text; each blank still to fill is its own run, highlighted for the reviewer."""
+    pieces = text.split(BLANK)
+    for i, piece in enumerate(pieces):
+        if piece:
+            paragraph.add_run(piece).bold = bold
+        if i < len(pieces) - 1:
+            run = paragraph.add_run(BLANK)
+            run.bold = bold
+            run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+
+
+def _review_docx(doc, review: list[str]) -> None:
+    box = doc.add_table(rows=1, cols=1)
+    box.style = "Table Grid"
+    cell = box.cell(0, 0)
+    cell.paragraphs[0].add_run("Before submitting").bold = True
+    for line in review:
+        cell.add_paragraph(f"\u2022 {line}")
+    doc.add_paragraph()
+
+
+def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images | None = None, letterhead: bool = True,
+            review: list[str] | None = None) -> bytes:
     images = images or Images()
     doc = Document()
     section = doc.sections[0]
@@ -200,6 +235,8 @@ def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
     style = doc.styles["Normal"]
     style.font.name = "Calibri"
     style.font.size = Pt(10.5)
+    if review:
+        _review_docx(doc, review)
     if letterhead and images.letterhead:
         _picture(doc.add_paragraph(), images.letterhead, width_mm=174)
     for block in blocks:
@@ -216,7 +253,7 @@ def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
             for i, line in enumerate(block.text.split("\n")):
                 if i:
                     p.add_run().add_break()
-                p.add_run(line)
+                _add_text(p, line)
         elif block.kind in ("table", "turnover"):
             rows = block.rows if block.kind == "table" else turnover_rows(turnover)
             width = max(len(r) for r in rows)
@@ -225,10 +262,7 @@ def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
             for r, row in enumerate(rows):
                 for c in range(width):
                     cell = table.cell(r, c)
-                    cell.text = row[c] if c < len(row) else ""
-                    if r == 0:
-                        for run in cell.paragraphs[0].runs:
-                            run.bold = True
+                    _add_text(cell.paragraphs[0], row[c] if c < len(row) else "", bold=r == 0)
             doc.add_paragraph()
         elif block.kind == "signature":
             head, lines = signature_lines(ctx)

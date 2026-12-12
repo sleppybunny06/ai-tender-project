@@ -1,8 +1,8 @@
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
@@ -76,6 +76,49 @@ class TurnoverYear(BaseModel):
         return v
 
 
+MAX_DIRECTORS = 30
+MAX_EXPERIENCE = 200
+Amount = Annotated[
+    Annotated[Decimal, Field(ge=0, max_digits=16, decimal_places=2)] | None,
+    BeforeValidator(lambda v: _plain_amount(_blank_to_none(v))),
+]
+Required = Annotated[str, BeforeValidator(lambda v: v.strip() if isinstance(v, str) else v), StringConstraints(min_length=1, max_length=1000)]
+
+
+class Director(BaseModel):
+    name: Annotated[str, BeforeValidator(lambda v: v.strip() if isinstance(v, str) else v), StringConstraints(min_length=1, max_length=300)]
+    designation: Text = None
+    din: Short = None
+    pan: Annotated[str | None, _id_format(PAN_RE, "PAN")] = None
+    address: Address = None
+    share_percent: Short = None
+
+
+class ExperienceSource(BaseModel):
+    library_document_id: uuid.UUID
+    page: int | None = None
+
+
+class ExperienceEntry(BaseModel):
+    """One past work: from a work order, a completion or experience certificate, or typed in."""
+
+    id: Annotated[str, StringConstraints(max_length=40)] = Field(default_factory=lambda: uuid.uuid4().hex)
+    client: Required
+    work: Annotated[str, BeforeValidator(lambda v: v.strip() if isinstance(v, str) else v), StringConstraints(min_length=1, max_length=4000)]
+    order_no: Text = None
+    order_date: date | None = None
+    completion_date: date | None = None
+    order_value_inr: Amount = None
+    completed_value_inr: Amount = None
+    status: Literal["completed", "ongoing"] | None = None
+    sources: Annotated[list[ExperienceSource], Field(max_length=20)] = []
+
+    @field_validator("order_date", "completion_date", "status", mode="before")
+    @classmethod
+    def _blank_none(cls, v):
+        return _blank_to_none(v)
+
+
 class CompanyProfileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -95,6 +138,8 @@ class CompanyProfileIn(BaseModel):
     bank_ifsc: Annotated[str | None, _id_format(IFSC_RE, "IFSC")] = None
     bank_name_branch: Text = None
     turnover: Annotated[list[TurnoverYear], Field(max_length=MAX_TURNOVER_YEARS)] = []
+    directors: Annotated[list[Director], Field(max_length=MAX_DIRECTORS)] = []
+    experience: Annotated[list[ExperienceEntry], Field(max_length=MAX_EXPERIENCE)] = []
     extras: dict[str, Annotated[str, Field(max_length=2000)]] = {}
 
     @field_validator("year_of_incorporation")
@@ -146,6 +191,8 @@ class CompanyProfileOut(BaseModel):
     bank_ifsc: str | None
     bank_name_branch: str | None
     turnover: list[TurnoverYear]
+    directors: list[Director] = []
+    experience: list[ExperienceEntry] = []
     extras: dict[str, str]
     filled_from: dict[str, dict] = {}
     updated_at: datetime | None

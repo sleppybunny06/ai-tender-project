@@ -40,6 +40,8 @@ STARTER_DOC_TYPES = [
     "Letterhead",
     "Signature",
     "Company seal",
+    "Company profile",
+    "Director details",
     "Other",
 ]
 EXPIRES_SOON_DAYS = 30

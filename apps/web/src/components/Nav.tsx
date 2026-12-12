@@ -12,6 +12,7 @@ import { cx } from "./ui";
 const ICONS: Record<string, ReactNode> = {
   overview: <path d="M2.5 2.5h4.5v5.5H2.5zM9 2.5h4.5V6H9zM9 8h4.5v5.5H9zM2.5 10h4.5v3.5H2.5z" />,
   tenders: <path d="M3 2.5h7l3 3v8H3zM10 2.5v3h3M5.5 8.5h5M5.5 11h3.5" />,
+  annexures: <path d="M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3M5.5 9l1.75 1.75L10.5 7.5" />,
   add: <path d="M8 3v10M3 8h10" />,
   watch: <path d="M1.75 8s2.25-4.5 6.25-4.5S14.25 8 14.25 8 12 12.5 8 12.5 1.75 8 1.75 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />,
   library: <path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" />,
@@ -28,6 +29,7 @@ const GROUPS: { label: string; links: NavLink[] }[] = [
     links: [
       { href: "/dashboard", label: "Overview", icon: "overview" },
       { href: "/tenders", label: "Tenders", icon: "tenders" },
+      { href: "/annexures", label: "Annexures", icon: "annexures" },
       { href: "/tenders/new", label: "Add tender", icon: "add" },
     ],
   },

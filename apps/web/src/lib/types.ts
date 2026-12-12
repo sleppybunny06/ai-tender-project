@@ -352,7 +352,7 @@ export interface BidDocument {
   id: string;
   tender_id: string | null;
   template_key: string | null;
-  source: "template" | "tender_form" | "ai";
+  source: "template" | "tender_form" | "ai" | "annexure";
   title: string;
   body: string;
   missing: string[];
@@ -366,7 +366,7 @@ export interface BidDocument {
 export interface BidDocuments {
   drafts: BidDocument[];
   suggestions: { template_key: string; title: string; category: string; reason: string; drafted: boolean }[];
-  forms: { extracted_item_id: string; title: string; page: number | null; filename: string | null; drafted: boolean }[];
+  forms: { extracted_item_id: string; title: string; page: number | null; filename: string | null; drafted: boolean; annexure_id?: string | null }[];
   images: { letterhead: boolean; signature: boolean; seal: boolean };
   ai: boolean;
 }
