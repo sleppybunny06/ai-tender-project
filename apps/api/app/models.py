@@ -218,6 +218,9 @@ class CompanyProfile(TimestampMixin, Base):
     bank_ifsc: Mapped[str | None] = mapped_column(String(11))
     bank_name_branch: Mapped[str | None] = mapped_column(Text)
     turnover: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    # Lists of company_schemas.Director and ExperienceEntry, as JSON.
+    directors: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    experience: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
     extras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     # field -> {library_document_id, title, page, quote, at}: the document a field was filled from automatically.
     filled_from: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
@@ -309,3 +312,45 @@ class ExtractedItem(TimestampMixin, Base):
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checklist_choice: Mapped[str] = mapped_column(String(20), default="auto", server_default="auto")  # CHECKLIST_CHOICES
     chosen_library_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("library_documents.id"))
+
+
+class ProfileListSuggestion(TimestampMixin, Base):
+    """A director or past work read from a Library document, offered for the company profile's lists.
+    One row per company, kind and merge key: a work order and its completion certificate merge into one."""
+
+    __tablename__ = "profile_list_suggestions"
+    __table_args__ = (UniqueConstraint("company_id", "kind", "merge_key", name="uq_profile_list_suggestion"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    kind: Mapped[str] = mapped_column(String(20))  # director | experience
+    merge_key: Mapped[str] = mapped_column(String(300))
+    data: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    sources: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # [{library_document_id, page, quote}]
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")  # pending | accepted | dismissed
+
+
+class Annexure(TimestampMixin, Base):
+    """One tender annexure (a form, declaration or format) on its way from a file to a filled document.
+    `items` holds what was identified and matched; `steps` the state of read, identify, match, fill and
+    ready; `checks` the checker's current problems (app/annexures)."""
+
+    __tablename__ = "annexures"
+    __table_args__ = (Index("ix_annexures_tender_id", "tender_id"),)
+    company_id: Mapped[uuid.UUID] = company_fk()
+    tender_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenders.id"))
+    source: Mapped[str] = mapped_column(String(20))  # upload | tender_reading
+    extracted_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("extracted_items.id"))
+    stored_file_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("stored_files.id"))
+    tender_file_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tender_files.id"))
+    page_from: Mapped[int | None] = mapped_column(Integer)
+    page_to: Mapped[int | None] = mapped_column(Integer)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("annexures.id"))
+    title: Mapped[str] = mapped_column(Text)
+    items: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    orphaned_edits: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    steps: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    checks: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    reading_mode: Mapped[str | None] = mapped_column(String(10))  # ai | basic
+    signatory: Mapped[dict] = mapped_column(JSONB, default=lambda: {"kind": "profile"}, server_default='{"kind": "profile"}')
+    bid_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bid_documents.id"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -150,3 +150,44 @@ async def test_turnover_accepts_indian_number_formats(client, admin_user, auth_h
     assert [t["amount_inr"] for t in r.json()["turnover"]] == ["12500000", "500000.50", "1250000", "750000"]
     bad = await client.put("/company/profile", headers=h, json={"turnover": [{"year": "2024-25", "amount_inr": "12 lakh"}]})
     assert bad.status_code == 422
+
+
+# --- directors and experience ------------------------------------------------------------------
+
+DIRECTOR = {"name": "A. Kumar", "designation": "Director", "din": "01234567", "pan": "ABCDE1234F", "address": "Ranchi", "share_percent": "60"}
+WORK = {
+    "client": "Jharkhand Urban Infrastructure Ltd", "work": "Supply and installation of CCTV", "order_no": "JUIDCO/2023/17",
+    "order_date": "2023-04-10", "completion_date": "2024-03-31", "order_value_inr": "Rs. 1,20,00,000/-",
+    "completed_value_inr": "1,18,50,000", "status": "completed",
+}
+
+
+async def test_put_profile_saves_directors_and_experience(client, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    r = await client.put("/company/profile", headers=h, json={"legal_name": "Demo Ltd", "directors": [DIRECTOR], "experience": [WORK]})
+    assert r.status_code == 200, r.text
+    got = (await client.get("/company/profile", headers=h)).json()
+    assert got["directors"][0]["name"] == "A. Kumar" and got["directors"][0]["din"] == "01234567"
+    work = got["experience"][0]
+    assert work["client"] == WORK["client"] and work["completion_date"] == "2024-03-31"
+    assert isinstance(work["id"], str) and len(work["id"]) >= 8
+    # Saving again with the id keeps it
+    again = await client.put("/company/profile", headers=h, json={"experience": [work]})
+    assert again.json()["experience"][0]["id"] == work["id"]
+
+
+async def test_experience_amounts_are_cleaned(client, admin_user, auth_headers):
+    h = auth_headers(admin_user)
+    r = await client.put("/company/profile", headers=h, json={"experience": [WORK]})
+    work = r.json()["experience"][0]
+    assert work["order_value_inr"] == "12000000" and work["completed_value_inr"] == "11850000"
+
+
+async def test_director_needs_a_name(client, admin_user, auth_headers):
+    r = await client.put("/company/profile", headers=auth_headers(admin_user), json={"directors": [{**DIRECTOR, "name": " "}]})
+    assert r.status_code == 422
+
+
+async def test_experience_limit(client, admin_user, auth_headers):
+    r = await client.put("/company/profile", headers=auth_headers(admin_user), json={"experience": [WORK] * 201})
+    assert r.status_code == 422
