@@ -38,7 +38,19 @@ async def _after(session: AsyncSession, a: Annexure) -> None:
     await session.commit()
 
 
+def load_step_modules() -> None:
+    """Import the step modules; each registers its runner in STEP_RUNNERS (they import this module, so not at the top)."""
+    import importlib
+
+    for name in STEP_MODULES:
+        importlib.import_module(f"app.annexures.{name}")
+
+
+STEP_MODULES = ("read", "identify")
+
+
 async def run_annexure(session: AsyncSession, store: FileStore, annexure_id: uuid.UUID) -> None:
+    load_step_modules()
     a = await session.get(Annexure, annexure_id)
     if a is None or a.removed_at is not None:
         return

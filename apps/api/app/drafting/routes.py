@@ -24,6 +24,7 @@ from app.activity import log_activity
 from app.ai.client import AiError, ai_enabled
 from app.auth.deps import CurrentUser, SessionDep
 from app.company.routes import _get_or_create
+from app.annexures.read import form_pages
 from app.drafting.ai_draft import fill_form_with_ai
 from app.drafting.fill import BLANK, build_context, fill_form_text, fill_template, suggest_templates
 from app.drafting.render import Images, parse, safe_filename, to_docx, to_pdf
@@ -179,10 +180,7 @@ async def _form_text(session: AsyncSession, store: FileStore, item: ExtractedIte
         return item.snippet or item.text, row[0].filename if row else None
     pages = await load_pages(store, row[1].text_key)
     next_form = min((f.page for f in forms if f.tender_file_id == item.tender_file_id and f.page and f.page > item.page), default=None)
-    last = item.page + FORM_MAX_PAGES - 1
-    if next_form is not None:
-        last = min(last, next_form - 1)
-    text = "\n".join(p.text for p in pages if item.page <= p.page <= last)
+    text = "\n".join(p.text for p in form_pages(pages, item.page, next_form, FORM_MAX_PAGES))
     return text[:FORM_MAX_CHARS], row[0].filename
 
 
