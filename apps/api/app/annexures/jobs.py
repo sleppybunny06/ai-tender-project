@@ -46,7 +46,7 @@ def load_step_modules() -> None:
         importlib.import_module(f"app.annexures.{name}")
 
 
-STEP_MODULES = ("read", "identify", "match")
+STEP_MODULES = ("read", "identify", "match", "fill")
 
 
 async def run_annexure(session: AsyncSession, store: FileStore, annexure_id: uuid.UUID) -> None:

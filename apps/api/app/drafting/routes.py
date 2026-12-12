@@ -386,15 +386,32 @@ async def remove_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: Ses
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-async def _render(session, store, user, doc: BidDocument, fmt: str) -> bytes:
-    profile = await _profile(session, user.company_id)
+async def render_bid_document(session, store, company_id: uuid.UUID, doc: BidDocument, fmt: str) -> bytes:
+    """A draft as PDF or Word. An annexure's document signs with the signatory chosen for it and starts with a
+    "Before submitting" box listing what a person still has to do."""
+    profile = await _profile(session, company_id)
     tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
     ctx = build_context(profile, tender)
-    images, _ = await library_images(session, store, user.company_id)
+    review = None
+    if doc.source == "annexure":
+        from app.annexures.fill import review_lines
+        from app.annexures.match import build_match_context
+        from app.models import Annexure
+
+        annexure = await session.scalar(select(Annexure).where(Annexure.bid_document_id == doc.id))
+        if annexure is not None:
+            chosen = build_match_context(profile, tender, annexure.signatory)
+            ctx["signatory.name"], ctx["signatory.designation"] = chosen.get("signatory.name"), chosen.get("signatory.designation")
+            review = review_lines(annexure, doc) or None
+    images, _ = await library_images(session, store, company_id)
     letterhead = BY_KEY[doc.template_key].letterhead if doc.template_key in BY_KEY else True
     blocks = parse(doc.body)
     render = to_pdf if fmt == "pdf" else to_docx
-    return render(blocks, ctx, list(profile.turnover or []), images, letterhead)
+    return render(blocks, ctx, list(profile.turnover or []), images, letterhead, review)
+
+
+async def _render(session, store, user, doc: BidDocument, fmt: str) -> bytes:
+    return await render_bid_document(session, store, user.company_id, doc, fmt)
 
 
 _MEDIA = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}

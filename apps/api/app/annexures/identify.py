@@ -104,6 +104,9 @@ def identify_with_rules(pages: list[PageText]) -> list[dict]:
                     index += 1
                 columns = [c for c in _table_cells(rows[0]) if c]
                 label = previous.rstrip(":") or "Table"
+                # "Details of similar works:" just above a table is its caption, not a field to fill.
+                if items and items[-1]["kind"] == "field" and items[-1]["quote"] == previous[:QUOTE_MAX] and previous.endswith(":"):
+                    items.pop()
                 items.append(_item("table", label, rows[0], page.page, columns=columns, rows=[],
                                    asks_for=asks_for(f"{previous} {rows[0]}"), conditions=previous or None))
                 previous = line

@@ -149,3 +149,8 @@ def test_form_pages_stop_at_the_next_form():
     pages = [page(f"p{n}", n) for n in range(1, 8)]
     assert [p.page for p in form_pages(pages, 2, 4)] == [2, 3]
     assert [p.page for p in form_pages(pages, 2, None)] == [2, 3, 4]
+
+
+def test_caption_before_table_is_not_a_field():
+    items = identify_with_rules([page("3. Details of similar works:\n| S.No | Name of client |\nGST No. : ____")])
+    assert [(i["kind"], i["label"]) for i in items] == [("table", "3. Details of similar works"), ("field", "GST No.")]
