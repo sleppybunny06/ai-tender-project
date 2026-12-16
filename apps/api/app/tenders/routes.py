@@ -3,12 +3,15 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import or_, select
 
 from app.activity import log_activity
 from app.auth.deps import CurrentUser, SessionDep, require_header_token
-from app.models import Company, CrawlRun, Tender
+from app.files.attach import attach_uploads
+from app.files.schemas import UploadOut
+from app.files.store import FileStore, get_file_store
+from app.models import Company, CrawlRun, Tender, TenderFile
 from app.tenders import service
 from app.tenders.schemas import (
     CrawlSource,
@@ -113,3 +116,52 @@ async def known_refs(portal: CrawlSource, session: SessionDep) -> dict[str, date
 @router.get("/ingest/watchlist", dependencies=[runner_auth])
 async def ingest_watchlist(session: SessionDep) -> dict:
     return asdict(await load_watchlist(session, await _company_id(session)))
+
+
+# --- Documents the local runner fetches -------------------------------------------------------------
+# GeM serves each bid's document as a plain download, but refuses connections from outside India, so the
+# runner on the office PC fetches it. Only shortlisted tenders: a crawl finds hundreds of bids, and every
+# attached document takes storage and starts a reading. CPPP and Jharkhand put documents behind a captcha,
+# which the app never gets past, so those stay with the person and the Chrome extension.
+WANTED_DOCUMENTS_LIMIT = 50
+
+
+@router.get("/ingest/wanted-documents", dependencies=[runner_auth])
+async def wanted_documents(session: SessionDep) -> list[dict]:
+    company_id = await _company_id(session)
+    has_document = (
+        select(TenderFile.id)
+        .where(
+            TenderFile.tender_id == Tender.id,
+            TenderFile.kind == "tender_document",
+            TenderFile.removed_at.is_(None),
+        )
+        .exists()
+    )
+    rows = await session.execute(
+        select(Tender.id, Tender.portal_ref, Tender.portal_url)
+        .where(
+            Tender.company_id == company_id,
+            Tender.portal == "gem",
+            Tender.status == "shortlisted",
+            Tender.portal_url.is_not(None),
+            or_(Tender.closing_at.is_(None), Tender.closing_at > datetime.now(UTC)),
+            ~has_document,
+        )
+        .order_by(Tender.closing_at.asc().nulls_last(), Tender.created_at)
+        .limit(WANTED_DOCUMENTS_LIMIT)
+    )
+    return [{"tender_id": str(i), "portal_ref": ref, "url": url} for i, ref, url in rows.all()]
+
+
+@router.post("/ingest/tenders/{tender_id}/documents", response_model=UploadOut, dependencies=[runner_auth])
+async def runner_documents(
+    tender_id: uuid.UUID,
+    session: SessionDep,
+    store: Annotated[FileStore, Depends(get_file_store)],
+    files: Annotated[list[UploadFile], File()],
+) -> UploadOut:
+    tender = await service.get_tender(session, await _company_id(session), tender_id)
+    if tender is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "tender not found")
+    return await attach_uploads(session, store, None, tender, files, "tender_document", via="runner")

@@ -1,0 +1,24 @@
+# Runs the crawl runner on this PC whenever Docker Desktop is running (docs/deploy.md, "Local runner").
+#   docker compose -f compose.runner.yml up -d --build      start it (and after pulling new code)
+#   docker compose -f compose.runner.yml logs -f            watch it
+#   docker compose -f compose.runner.yml run --rm runner python -m sources.schedule --once   crawl now
+# The token lives in private-data/runner.env (git-ignored), one line: RUNNER_TOKEN=...
+services:
+  runner:
+    build:
+      context: .
+      dockerfile: runner.Dockerfile
+    image: tender-runner
+    container_name: tender-runner
+    restart: unless-stopped
+    env_file: ${RUNNER_ENV_FILE:-../../private-data/runner.env}
+    environment:
+      API_URL: ${API_URL:-https://tender-api-9erm.onrender.com}
+      CRAWL_SOURCES: gem jharkhand cppp
+      CRAWL_TIMES: "07:00,16:00"
+      DOCUMENTS_EVERY_MINUTES: "30"
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"

@@ -39,7 +39,7 @@ async def file_rows(session: AsyncSession, company_id: uuid.UUID, *where) -> lis
 async def attach_uploads(
     session: AsyncSession,
     store: FileStore,
-    user: User,
+    user: User | None,
     tender: Tender,
     uploads: list[UploadFile],
     kind: TenderFileKind,
@@ -47,8 +47,11 @@ async def attach_uploads(
 ) -> UploadOut:
     """Store each upload (checks, ZIP unpacking, dedupe) and attach it to the tender once.
 
-    Commits when anything was attached. `via` (e.g. "extension") is recorded in the activity log.
+    Commits when anything was attached. `via` (e.g. "extension") is recorded in the activity log. `user` is
+    None for the local runner, which fetches documents on nobody's behalf.
     """
+    company_id = tender.company_id
+    user_id = user.id if user is not None else None
     cap = get_settings().max_upload_bytes
     attached_ids: list[uuid.UUID] = []
     renamed: list[dict[str, str]] = []
@@ -59,7 +62,7 @@ async def attach_uploads(
         raw_name = upload.filename or "file"
         data = await upload.read(cap + 1)  # one byte over the cap is enough to know it is too big
         try:
-            result = await ingest_upload(session, store, user.company_id, raw_name, data, upload.content_type)
+            result = await ingest_upload(session, store, company_id, raw_name, data, upload.content_type)
         except UploadRejected as exc:
             rejected.append(RejectedFile(filename=clean_filename(raw_name), status=exc.status, message=exc.message))
             continue
@@ -79,8 +82,8 @@ async def attach_uploads(
             )
             if existing is None:
                 existing = TenderFile(
-                    company_id=user.company_id, tender_id=tender.id, stored_file_id=ingested.stored.id,
-                    filename=ingested.filename, kind=kind, uploaded_by=user.id,
+                    company_id=company_id, tender_id=tender.id, stored_file_id=ingested.stored.id,
+                    filename=ingested.filename, kind=kind, uploaded_by=user_id,
                 )
                 session.add(existing)
                 await session.flush()
@@ -104,7 +107,7 @@ async def attach_uploads(
         if via is not None:
             details["via"] = via
         await log_activity(
-            session, company_id=user.company_id, user_id=user.id, action="tender.files_uploaded",
+            session, company_id=company_id, user_id=user_id, action="tender.files_uploaded",
             entity_type="tender", entity_id=tender.id, details=details,
         )
         if kind == "tender_document":
@@ -112,7 +115,7 @@ async def attach_uploads(
             if tender.status in STATUSES_BEFORE_DOCUMENTS:
                 previous = await tenders.change_status(session, tender, "documents_received")
                 await log_activity(
-                    session, company_id=user.company_id, user_id=user.id, action="tender.status_changed",
+                    session, company_id=company_id, user_id=user_id, action="tender.status_changed",
                     entity_type="tender", entity_id=tender.id, details={"from": previous, "to": "documents_received"},
                 )
         await session.commit()
@@ -121,8 +124,8 @@ async def attach_uploads(
             # Read as soon as a tender document arrives, without waiting for the rest of the portal's list.
             # The short delay lets a batch (one request per file) join the same waiting reading; a document
             # added after a reading has run starts a fresh one that includes it.
-            await request_reading(session, tender, user.id, "auto", delay_seconds=AUTO_READ_DELAY_SECONDS)
+            await request_reading(session, tender, user_id, "auto", delay_seconds=AUTO_READ_DELAY_SECONDS)
             await session.commit()
 
-    by_id = {f.id: f for f in await file_rows(session, user.company_id, TenderFile.id.in_(attached_ids))} if attached_ids else {}
+    by_id = {f.id: f for f in await file_rows(session, company_id, TenderFile.id.in_(attached_ids))} if attached_ids else {}
     return UploadOut(attached=[by_id[i] for i in attached_ids], rejected=rejected, skipped=skipped)
