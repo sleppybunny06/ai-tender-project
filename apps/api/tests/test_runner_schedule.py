@@ -147,3 +147,11 @@ def test_a_retry_that_works_or_a_scheduled_crawl_clears_it():
     assert retry.due(start + timedelta(minutes=30)) == ["cppp"]
     retry.clear()
     assert retry.due(start + timedelta(hours=1)) == []
+
+
+async def test_documents_retries_a_dropped_download():
+    with respx.mock(assert_all_called=False) as router:
+        _wanted(router, [{"tender_id": "t1", "portal_ref": "A/1", "url": DOC}])
+        router.get(DOC).mock(side_effect=[httpx.RemoteProtocolError("Server disconnected"), httpx.Response(200, content=PDF)])
+        router.post(f"{API}/ingest/tenders/t1/documents").respond(200, json={"attached": [{"id": "f"}], "rejected": []})
+        assert await documents.run(API, "tok", delay=0) == (1, 0)
