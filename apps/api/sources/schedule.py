@@ -20,6 +20,10 @@ from sources.runner_cli import run as crawl
 
 IST = ZoneInfo("Asia/Kolkata")
 TICK_SECONDS = 30
+# GeM has bad spells of several minutes when its firewall drops most connections (2026-12-16); quick
+# retries can't outlast them, so a portal that fails is crawled again later, on its own.
+RETRY_AFTER = timedelta(minutes=30)
+RETRY_TIMES = 2
 
 
 def log(text: str) -> None:
@@ -48,15 +52,47 @@ def next_crawl(now: datetime, times: list[time]) -> datetime:
     raise ValueError("no crawl times")
 
 
-async def _crawl(api: str, token: str, sources: list[str], delay: float) -> int:
+async def crawl_sources(api: str, token: str, sources: list[str], delay: float) -> list[str]:
+    """Crawl each portal on its own; the portals that failed."""
     log(f"crawl started: {' '.join(sources)}")
-    try:
-        code = await crawl(api, token, sources, delay)
-    except Exception as exc:  # the backend asleep or unreachable: log it and keep the loop alive
-        log(f"crawl FAILED: {exc or type(exc).__name__}")
-        return 1
-    log(f"crawl finished, exit code {code}")
-    return code
+    failed = []
+    for source in sources:
+        try:
+            code = await crawl(api, token, [source], delay)
+        except Exception as exc:  # the backend asleep or unreachable: log it and keep the loop alive
+            log(f"{source}: FAILED: {exc or type(exc).__name__}")
+            code = 1
+        if code:
+            failed.append(source)
+    log(f"crawl finished{', failed: ' + ' '.join(failed) if failed else ''}")
+    return failed
+
+
+class Retry:
+    """Portals waiting to be crawled again after failing: each up to RETRY_TIMES, RETRY_AFTER apart."""
+
+    def __init__(self) -> None:
+        self._at: dict[str, datetime] = {}
+        self._count: dict[str, int] = {}
+
+    def failed(self, failed: list[str], now: datetime, tried: list[str] | None = None) -> None:
+        for source in tried if tried is not None else failed:
+            if source not in failed:
+                self._at.pop(source, None)
+                self._count.pop(source, None)
+        for source in failed:
+            self._count[source] = self._count.get(source, 0) + 1
+            if self._count[source] > RETRY_TIMES:
+                self._at.pop(source, None)  # wait for the next scheduled crawl
+            else:
+                self._at[source] = now + RETRY_AFTER
+
+    def due(self, now: datetime) -> list[str]:
+        return [source for source, at in self._at.items() if now >= at]
+
+    def clear(self) -> None:
+        self._at.clear()
+        self._count.clear()
 
 
 async def _documents(api: str, token: str, delay: float) -> int:
@@ -69,22 +105,27 @@ async def _documents(api: str, token: str, delay: float) -> int:
 
 
 async def run_once(api: str, token: str, sources: list[str], delay: float = 3.0) -> int:
-    code = await _crawl(api, token, sources, delay)
-    return max(code, await _documents(api, token, delay))
+    failed = await crawl_sources(api, token, sources, delay)
+    return max(1 if failed else 0, await _documents(api, token, delay))
 
 
 async def run_forever(api: str, token: str, sources: list[str], times: list[time], every: timedelta, delay: float) -> None:
     crawl_at = next_crawl(datetime.now(UTC), times)
     documents_at = datetime.now(UTC)  # one document pass straight away, so a fresh start shows it works
+    retry = Retry()
     log(f"runner started: crawls at {', '.join(t.strftime('%H:%M') for t in times)} IST, next {crawl_at:%d %b %H:%M}; "
         f"documents every {int(every.total_seconds() // 60)} minutes")
     while True:
         now = datetime.now(UTC)
         if now >= crawl_at:
-            await _crawl(api, token, sources, delay)
+            retry.clear()
+            retry.failed(await crawl_sources(api, token, sources, delay), datetime.now(UTC), tried=sources)
             crawl_at = next_crawl(datetime.now(UTC), times)
             log(f"next crawl {crawl_at:%d %b %H:%M} IST")
             documents_at = now  # new tenders may be shortlisted soon; check right after a crawl too
+        elif again := retry.due(now):
+            log(f"trying again: {' '.join(again)}")
+            retry.failed(await crawl_sources(api, token, again, delay), datetime.now(UTC), tried=again)
         if now >= documents_at:
             await _documents(api, token, delay)
             documents_at = datetime.now(UTC) + every

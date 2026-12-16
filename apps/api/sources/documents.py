@@ -9,6 +9,9 @@ import re
 
 import httpx
 
+from sources.base import SourceError
+from sources.http import send_with_retry
+
 USER_AGENT = "Mozilla/5.0 (compatible; TenderApp/0.1)"
 MAX_BYTES = 25 * 1024 * 1024  # the backend's upload limit
 
@@ -17,9 +20,9 @@ def filename_for(portal_ref: str) -> str:
     return "GeM-" + re.sub(r"[^A-Za-z0-9._-]+", "-", portal_ref).strip("-") + ".pdf"
 
 
-async def _download(portal: httpx.AsyncClient, url: str) -> bytes:
-    resp = await portal.get(url)
-    resp.raise_for_status()
+async def _download(portal: httpx.AsyncClient, url: str, delay: float) -> bytes:
+    # GeM's firewall drops many connections (sources/http.py), so the download is retried like a crawl request.
+    resp = await send_with_retry(lambda: portal.get(url), "download", backoff=delay * 2)
     data = resp.content
     if not data.startswith(b"%PDF"):
         raise ValueError("the portal sent a page, not a PDF")
@@ -42,7 +45,7 @@ async def run(api_url: str, token: str, delay: float = 3.0) -> tuple[int, int]:
                 await asyncio.sleep(delay)
             name = filename_for(want["portal_ref"])
             try:
-                data = await _download(portal, want["url"])
+                data = await _download(portal, want["url"], delay)
                 sent = await api.post(
                     f"/ingest/tenders/{want['tender_id']}/documents", files=[("files", (name, data, "application/pdf"))]
                 )
@@ -51,7 +54,7 @@ async def run(api_url: str, token: str, delay: float = 3.0) -> tuple[int, int]:
                 if not body.get("attached"):
                     reasons = "; ".join(r.get("message", "") for r in body.get("rejected", [])) or "not attached"
                     raise ValueError(f"the backend refused it: {reasons}")
-            except (httpx.HTTPError, ValueError) as exc:
+            except (httpx.HTTPError, SourceError, ValueError) as exc:
                 failed += 1
                 print(f"documents: {want['portal_ref']}: FAILED: {exc or type(exc).__name__}", flush=True)
                 continue
