@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
-from app.ai.client import AiError, ai_enabled
+from app.ai.client import AiError, ai_enabled, ai_operation
 from app.company.schemas import CompanyProfileIn, TurnoverYear
 from app.files.store import FileStore
 from app.jobs.queue import enqueue
@@ -183,7 +183,9 @@ async def run_library_reading(session: AsyncSession, store: FileStore, doc_id: u
         used_ai = False
         if ai_enabled() and any(p.text.strip() for p in pages):
             try:
-                facts = merge_facts(facts, await read_facts_with_ai(pages))
+                async with ai_operation(session, "library_reading", company_id=doc.company_id, user_id=doc.uploaded_by):
+                    ai_facts = await read_facts_with_ai(pages)
+                facts = merge_facts(facts, ai_facts)
                 used_ai = True
             except AiError as exc:
                 notes.append(f"AI reading was skipped ({exc}); details were found by the rules alone.")
@@ -192,7 +194,8 @@ async def run_library_reading(session: AsyncSession, store: FileStore, doc_id: u
         found_lists: list[str] = []
         if used_ai and doc.doc_type in LIST_DOC_TYPES:
             try:
-                directors, works = await read_lists_with_ai(pages, doc.doc_type)
+                async with ai_operation(session, "library_lists", company_id=doc.company_id, user_id=doc.uploaded_by):
+                    directors, works = await read_lists_with_ai(pages, doc.doc_type)
                 await store_list_suggestions(session, doc, directors, works)
                 if works:
                     found_lists.append(f"{len(works)} past work{'s' if len(works) != 1 else ''}")

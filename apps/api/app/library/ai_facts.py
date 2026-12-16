@@ -7,7 +7,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.ai.client import structured
-from app.ai.reading import documents_content, quote_found
+from app.ai.evidence import quote_found
+from app.ai.reading import documents_content
 from app.library.facts import PROFILE_KEYS, Fact
 from app.reading.convert import PageText
 
@@ -69,7 +70,7 @@ class AiCompanyFacts(BaseModel):
 async def read_facts_with_ai(pages: list[PageText]) -> list[Fact]:
     text, _ = documents_content([("document", pages)], MAX_CHARS)
     answer = await structured(SYSTEM, [{"type": "text", "text": text}, {"type": "text", "text": "Read this document."}],
-                              AiCompanyFacts, effort="medium")
+                              AiCompanyFacts)
     facts: list[Fact] = []
     first_page = pages[0].page if pages else 1
     if answer.doc_type != "Other":

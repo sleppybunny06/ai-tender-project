@@ -334,6 +334,15 @@ Bank account numbers and PAN are never sent. Tender text and the profile are sen
 | `AI_EFFORT` | `high` | Reasoning effort for reading and assessment |
 | `AI_CHAT_EFFORT` | `medium` | Reasoning effort for chat (lower answers faster) |
 | `AI_MAX_DOCUMENT_CHARS` | `600000` | Text sent per reading (~150k tokens); longer tenders are cut and say so |
+| `AI_MODEL_OVERRIDES` | `{}` | JSON, model per operation, e.g. `{"rank": "claude-sonnet-5-5"}` (operations: `tender_reading`, `library_reading`, `assess`, `rank`, `form_fill`, `annexure_analysis`, `bid_response`, `chat`) |
+| `AI_EFFORT_OVERRIDES` | `{}` | JSON, reasoning effort per operation, e.g. `{"assess": "xhigh"}` |
+| `AI_MAX_OUTPUT_TOKENS` | `32000` | Output limit per structured answer (streamed) |
+| `AI_TIMEOUT_SECONDS` | `600` | Per-request timeout to the Claude API |
+| `AI_MAX_RETRIES` | `3` | SDK retries on 429/5xx/connection errors |
+| `AI_MONTHLY_BUDGET_USD` | `0` | Estimated spend limit per company per calendar month; `0` = no limit |
+| `AI_PRICES` | `{}` | JSON, USD per million tokens per model, merged over the built-in list prices used for cost estimates |
+
+Usage and estimated cost per operation: `GET /ai/usage?days=30` (admins). See `docs/ai-brain/` for how the AI layer works.
 
 Cost: the model is priced per token ($4 / $20 per million input / output tokens for Opus 5.5).
 A typical 30-page tender reading is roughly 25-40k input tokens. Ranking runs at low effort in

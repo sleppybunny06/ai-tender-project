@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.ai import assist, chat, reading
 from app.ai.assist import Assessment, Ranking, Relevance
-from app.ai.reading import AiField, AiItem, AiReading, documents_content, parse_field, quote_found
+from app.ai.reading import AiCriterion, AiField, AiItem, AiReading, AiRisk, documents_content, parse_field, quote_found
 from app.config import get_settings
 from app.models import Job, Tender
 from app.reading.convert import PageText
@@ -52,10 +52,13 @@ def fake_reading() -> AiReading:
             AiField(key="tender_fee_inr", value="5000", document=0, page=1, quote="not in the document"),
             AiField(key="value_inr", value="123", document=7, page=1, quote="EMD"),  # no such document: dropped
         ],
-        eligibility=[AiItem(text="Average annual turnover of ₹50 lakh in the last 3 years", document=0, page=1, quote="nowhere")],
+        eligibility=[AiCriterion(text="Average annual turnover of ₹50 lakh in the last 3 years", category="average_turnover",
+                                 hard=True, amount_inr="5000000", period_years=3, project_count=0, document=0, page=1,
+                                 quote="nowhere")],
         required_documents=[AiItem(text="Copy of PAN card", document=0, page=1, quote="EMD Amount")],
         annexures=[AiItem(text="Annexure-A: Bid form", document=0, page=1, quote="EMD Amount")],
-        risks=["Site visit required before bidding"],
+        exemptions=[], findings=[], amendments=[], conflicts=[], missing_information=[],
+        risks=[AiRisk(text="Site visit required before bidding", severity="medium", kind="other", document=-1, page=0, quote="")],
     )
 
 
@@ -111,8 +114,7 @@ async def test_assessment_route_stores_result(fclient, session, company, admin_u
     async def structured(system, content, schema, effort=None):
         seen["content"] = content
         return Assessment(
-            verdict="review", fit_score=62, summary="Turnover unclear.", strengths=["Udyam registered"],
-            gaps=[{"criterion": "Turnover ₹50 lakh", "issue": "No turnover in profile", "fix": "Add CA certificate"}],
+            recommendation="REVIEW", fit_score=62, summary="Turnover unclear.", criteria=[], strengths=["Udyam registered"],
             missing_documents=["Turnover certificate"], questions_for_authority=[], next_steps=["Upload CA certificate"],
         )
 

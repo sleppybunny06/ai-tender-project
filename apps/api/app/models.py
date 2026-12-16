@@ -354,3 +354,23 @@ class Annexure(TimestampMixin, Base):
     bid_document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("bid_documents.id"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AiUsage(TimestampMixin, Base):
+    """One Claude call (or a result reused instead of a call), for usage and cost reporting by company and operation.
+    Holds counts only, never prompt or answer text."""
+
+    __tablename__ = "ai_usage"
+    __table_args__ = (Index("ix_ai_usage_company_created", "company_id", "created_at"),)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("companies.id"))
+    tender_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenders.id"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    operation: Mapped[str] = mapped_column(String(40))  # app/ai/client.py OPERATIONS
+    model: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20))  # ok | cached | refused | cut_off | error | budget
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")

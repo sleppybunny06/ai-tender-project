@@ -53,6 +53,17 @@ class Settings(BaseSettings):
     ai_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     ai_chat_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     ai_max_document_chars: int = 600_000  # ~150k tokens of tender text per reading
+    # Per-operation overrides (app/ai/client.py OPERATIONS), JSON in the environment, e.g.
+    # AI_MODEL_OVERRIDES='{"rank": "claude-sonnet-5-5"}', AI_EFFORT_OVERRIDES='{"assess": "xhigh"}'.
+    ai_model_overrides: dict[str, str] = {}
+    ai_effort_overrides: dict[str, str] = {}
+    ai_max_output_tokens: int = 32_000  # per structured answer (streamed, so no HTTP timeout)
+    ai_timeout_seconds: float = 600.0
+    ai_max_retries: int = 3
+    # Spend limit per company per calendar month in US dollars (estimated from token usage); 0 = no limit.
+    ai_monthly_budget_usd: float = 0.0
+    # USD per million tokens, {"model": {"input": x, "output": y}}; merged over the built-in table.
+    ai_prices: dict[str, dict[str, float]] = {}
     # Retrieval (app/ai/vectors.py): chunk vectors in Cloudflare Vectorize, embedded by Workers AI.
     # Off when either is empty; the assistant then searches documents by keyword only.
     cloudflare_account_id: str = ""

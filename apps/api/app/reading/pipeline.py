@@ -18,8 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.activity import log_activity
-from app.ai.client import AiError, ai_enabled
-from app.ai.reading import AiReading, parse_field, quote_found, read_with_ai
+from app.ai.client import AiError, ai_enabled, ai_operation, model_for, note_reuse
+from app.ai.evidence import locate
+from app.ai.reading import AiReading, analysis_of, parse_field, read_with_ai, reading_key
 from app.ai.vectors import queue_indexing
 from app.config import Settings, get_settings
 from app.files.store import FileStore
@@ -376,14 +377,15 @@ def _from_ai(reading: AiReading, per_file: list[tuple[TenderFile, list[PageText]
             return None
         seen.add(key)
         tender_file, pages = per_file[document]
-        return tender_file, quote_found(quote, pages, page), quote.strip()[:SNIPPET_MAX]
+        status, located = locate(quote, pages, page)
+        return tender_file, status == "verified", quote.strip()[:SNIPPET_MAX], located if located is not None else page
 
     for f in reading.fields:
         value = parse_field(f.key, f.value)
         hit = cited("field", f.key, f.document, f.page, f.quote) if value is not None else None
         if hit:
-            tender_file, verified, snippet = hit
-            field_hit = FieldHit(f.key, value, f.page, snippet)
+            tender_file, verified, snippet, page = hit
+            field_hit = FieldHit(f.key, value, page, snippet)
             found.fields.append((tender_file, field_hit))
             if not verified:
                 found.review.add(id(field_hit))
@@ -393,22 +395,22 @@ def _from_ai(reading: AiReading, per_file: list[tuple[TenderFile, list[PageText]
             found.rule_fields.add(rule_hit.key)
     for r in reading.required_documents:
         if hit := cited("required_document", r.text, r.document, r.page, r.quote):
-            tender_file, verified, snippet = hit
+            tender_file, verified, snippet, page = hit
             text = r.text.strip()
             found.requirements.append(
-                (tender_file, Requirement(text, doc_type_for(text), years_required(text), r.page, snippet, from_list=verified))
+                (tender_file, Requirement(text, doc_type_for(text), years_required(text), page, snippet, from_list=verified))
             )
     for c in reading.eligibility:
         if hit := cited("eligibility", c.text, c.document, c.page, c.quote):
-            tender_file, verified, snippet = hit
-            criterion = Criterion(c.text.strip(), c.page, snippet)
+            tender_file, verified, snippet, page = hit
+            criterion = Criterion(c.text.strip(), page, snippet)
             found.criteria.append((tender_file, criterion))
             if not verified:
                 found.review.add(id(criterion))
     for a in reading.annexures:
         if hit := cited("annexure", a.text, a.document, a.page, a.quote):
-            tender_file, verified, snippet = hit
-            annexure = Annexure(a.text.strip(), a.page, snippet)
+            tender_file, verified, snippet, page = hit
+            annexure = Annexure(a.text.strip(), page, snippet)
             found.annexures.append((tender_file, annexure))
             if not verified:
                 found.review.add(id(annexure))
@@ -418,20 +420,43 @@ def _from_ai(reading: AiReading, per_file: list[tuple[TenderFile, list[PageText]
 async def _read_with_ai(
     session: AsyncSession, analysis: TenderAnalysis, per_file: list[tuple[TenderFile, list[PageText]]], rules: _Found
 ) -> tuple[_Found, dict | None, str | None]:
-    """(found, the tender's AI reading summary, a note for the analysis message)."""
+    """(found, the tender's AI reading summary, a note for the analysis message).
+
+    The previous reading is reused when the documents, prompt and model are unchanged (no Claude call)."""
     if not ai_enabled() or not any(pages for _, pages in per_file):
         return rules, None, None
-    analysis.message = "Reading the documents with AI"
-    await session.commit()
+    tender = await session.get(Tender, analysis.tender_id)
+    named = [(f.filename, pages) for f, pages in per_file]
+    key = reading_key(named)
+    cached = (tender.ai or {}).get("reading_cache") or {}
+    reused = False
     try:
-        reading, cut = await read_with_ai([(f.filename, pages) for f, pages in per_file])
+        async with ai_operation(session, "tender_reading", company_id=analysis.company_id, tender_id=analysis.tender_id,
+                                user_id=analysis.requested_by):
+            if cached.get("key") == key:
+                try:
+                    reading, cut, reused = AiReading.model_validate(cached["result"]), bool(cached.get("cut")), True
+                    note_reuse(cached.get("model"))
+                except (ValueError, KeyError):
+                    reused = False
+            if not reused:
+                analysis.message = "Reading the documents with AI"
+                await session.commit()
+                reading, cut = await read_with_ai(named)
     except AiError as exc:
         return rules, None, f"AI reading failed ({exc}); the rules' reading is shown."
+    model = cached.get("model") if reused else model_for("tender_reading")
+    tender.ai = {**(tender.ai or {}), "reading_cache": {
+        "key": key, "result": reading.model_dump(mode="json"), "cut": cut, "model": model,
+    }}
+    await session.flush()  # the caller reloads the tender row for update
     summary = {
-        "summary": reading.summary, "risks": reading.risks, "model": get_settings().ai_model,
-        "at": now().isoformat(), "cut": cut,
+        "summary": reading.summary, "risks": [r.text for r in reading.risks], "model": model,
+        "at": now().isoformat(), "cut": cut, "reused": reused, "analysis": analysis_of(reading, per_file),
     }
-    note = "The documents were too long: AI read the first part." if cut else None
+    note = "The documents were too long: AI read the pages most likely to matter." if cut else None
+    if reused:
+        note = " ".join(x for x in (note, "Documents unchanged: the earlier AI reading was reused.") if x)
     return _from_ai(reading, per_file, rules), summary, note
 
 
