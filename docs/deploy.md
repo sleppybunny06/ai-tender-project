@@ -183,7 +183,29 @@ Windows PC in India instead:
    A portal that takes more than 45 minutes (a normal one takes 3–15) is stopped and reported, and the
    other portals still run. If the whole run blocks for 2.5 hours, Python prints where every thread is
    stuck and exits, so the log shows the cause instead of ending at "crawl started".
-3. Schedule it. With a full checkout, `apps/api/dev/run-crawl.ps1` does everything: it reads the
+3. Schedule it with Docker (recommended). With Docker Desktop installed and a full checkout, the
+   runner runs in a small container (`apps/api/runner.Dockerfile`, only `sources/` and its three
+   libraries) that crawls at 07:00 and 16:00 IST and fetches GeM documents (below). Put the token in
+   `private-data/runner.env`, one line `RUNNER_TOKEN=...` (git-ignored), then from `apps/api/`:
+   ```powershell
+   docker compose -f compose.runner.yml up -d --build      # start; again after pulling new code
+   docker compose -f compose.runner.yml logs -f            # watch
+   docker compose -f compose.runner.yml run --rm runner python -m sources.schedule --once   # crawl now
+   ```
+   The container restarts on its own and starts with Docker Desktop, so turn on Docker Desktop's
+   "Start Docker Desktop when you sign in". Times and portals are in `compose.runner.yml`
+   (`CRAWL_TIMES`, `CRAWL_SOURCES`, `DOCUMENTS_EVERY_MINUTES`). Python on the PC isn't needed.
+
+   **GeM documents.** Every 30 minutes, and right after each crawl, the runner asks the backend
+   (`GET /ingest/wanted-documents`) for **shortlisted** GeM tenders that are still open and have no
+   tender document, downloads each one's document from GeM and attaches it
+   (`POST /ingest/tenders/{id}/documents`). The tender moves to "documents received" and its reading
+   starts, as with an upload. Only shortlisted tenders: a crawl finds hundreds of bids, and each
+   document takes storage and an AI reading. A reverse auction whose link is a schedules page, not
+   a PDF, is skipped and logged. CPPP and Jharkhand documents are behind a captcha, which the app
+   never gets past: those stay with the person and the Chrome extension.
+
+   Without Docker, `apps/api/dev/run-crawl.ps1` does the crawl (not the documents): it reads the
    token from `$env:RUNNER_TOKEN` or `private-data/deploy-secrets.txt`, wakes the backend, runs
    all three portals and logs to `private-data/runner-logs/` (kept 30 days). Check it first
    without crawling:
@@ -202,8 +224,8 @@ Windows PC in India instead:
    It runs only while that Windows user is signed in (no stored password). The PC must be on,
    or able to wake, at those times.
 
-**In use (2026-11-27):** task "Tender Desk crawl" on the developer's PC, against
-https://tender-api-9erm.onrender.com.
+**In use (2026-12-16):** the Docker runner (`tender-runner`) on the developer's PC, against
+https://tender-api-9erm.onrender.com. The earlier scheduled task "Tender Desk crawl" is gone.
 
 ## File storage (Supabase Storage)
 
