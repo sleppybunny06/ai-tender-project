@@ -8,9 +8,9 @@ import httpx
 from sources.base import SourceError
 
 RETRIES = 2  # a server error (5xx) gets 3 attempts in all
-# A dropped or refused connection gets more: GeM drops about half its connections on a bad day
-# (measured 2026-12-16 from the office PC, Windows and Docker alike), so 3 in a row was common.
-TRANSPORT_RETRIES = 5
+# A dropped or refused connection gets 8 attempts: GeM's firewall drops about half the connections
+# from clients it doesn't recognise (measured 2026-12-16, Windows and Docker alike), so 3 in a row was common.
+TRANSPORT_RETRIES = 7
 
 
 async def send_with_retry(

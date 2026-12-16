@@ -22,17 +22,17 @@ def _sender(outcomes):
     return send, calls
 
 
-async def test_dropped_connections_get_six_attempts():
+async def test_dropped_connections_get_eight_attempts():
     drop = httpx.RemoteProtocolError("Server disconnected without sending a response.")
-    send, calls = _sender([drop] * 5 + [200])
+    send, calls = _sender([drop] * 7 + [200])
     assert (await send_with_retry(send, "page", backoff=0)).status_code == 200
-    assert len(calls) == 6
+    assert len(calls) == 8
 
 
-async def test_six_dropped_connections_fail():
+async def test_eight_dropped_connections_fail():
     drop = httpx.ConnectError("refused")
-    send, calls = _sender([drop] * 6)
-    with pytest.raises(SourceError, match="after 6 attempts"):
+    send, calls = _sender([drop] * 8)
+    with pytest.raises(SourceError, match="after 8 attempts"):
         await send_with_retry(send, "page", backoff=0)
 
 

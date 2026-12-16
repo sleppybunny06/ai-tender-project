@@ -3,6 +3,7 @@
 #   docker compose -f compose.runner.yml logs -f            watch it
 #   docker compose -f compose.runner.yml run --rm runner python -m sources.schedule --once   crawl now
 # The token lives in private-data/runner.env (git-ignored), one line: RUNNER_TOKEN=...
+name: tender-runner  # its own name: "api" (the folder) is also the dev database's, and one would remove the other
 services:
   runner:
     build:

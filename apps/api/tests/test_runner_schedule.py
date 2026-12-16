@@ -100,7 +100,7 @@ async def test_once_crawls_then_fetches_documents(monkeypatch):
     monkeypatch.setattr(schedule, "fetch_documents", docs)
     code = await schedule.run_once(API, "tok", ["gem", "cppp"], delay=0)
     assert code == 0
-    assert calls == [("crawl", ("gem", "cppp")), ("documents",)]
+    assert calls == [("crawl", ("gem",)), ("crawl", ("cppp",)), ("documents",)]
 
 
 async def test_once_reports_failure_but_still_fetches_documents(monkeypatch):
@@ -113,3 +113,37 @@ async def test_once_reports_failure_but_still_fetches_documents(monkeypatch):
     monkeypatch.setattr(schedule, "crawl", crawl)
     monkeypatch.setattr(schedule, "fetch_documents", docs)
     assert await schedule.run_once(API, "tok", ["gem"], delay=0) == 1
+
+
+async def test_crawl_returns_the_portals_that_failed(monkeypatch):
+    async def crawl(api, token, sources, delay):
+        return 1 if sources == ["gem"] else 0
+
+    monkeypatch.setattr(schedule, "crawl", crawl)
+    assert await schedule.crawl_sources(API, "tok", ["gem", "jharkhand", "cppp"], delay=0) == ["gem"]
+
+
+def test_a_failed_portal_is_tried_again_later_twice_at_most():
+    from datetime import timedelta
+
+    start = datetime(2026, 12, 16, 7, 40, tzinfo=IST)
+    retry = schedule.Retry()
+    retry.failed(["gem"], start)
+    assert retry.due(start + timedelta(minutes=29)) == []
+    assert retry.due(start + timedelta(minutes=30)) == ["gem"]
+    retry.failed(["gem"], start + timedelta(minutes=30))
+    assert retry.due(start + timedelta(minutes=60)) == ["gem"]
+    retry.failed(["gem"], start + timedelta(minutes=60))  # third failure: wait for the next scheduled crawl
+    assert retry.due(start + timedelta(hours=5)) == []
+
+
+def test_a_retry_that_works_or_a_scheduled_crawl_clears_it():
+    from datetime import timedelta
+
+    start = datetime(2026, 12, 16, 7, 40, tzinfo=IST)
+    retry = schedule.Retry()
+    retry.failed(["gem", "cppp"], start)
+    retry.failed([], start + timedelta(minutes=30), tried=["gem"])  # gem worked; cppp still waiting
+    assert retry.due(start + timedelta(minutes=30)) == ["cppp"]
+    retry.clear()
+    assert retry.due(start + timedelta(hours=1)) == []
