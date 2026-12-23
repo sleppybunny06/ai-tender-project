@@ -543,6 +543,18 @@ export interface BidDocument {
   extracted_item_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Blanks the AI filled, each with where the value came from: for a person to check. */
+  ai_fills?: AiFill[];
+}
+
+export interface AiFill {
+  value: string;
+  /** The text around the blank, with the blank shown as "____". */
+  context: string;
+  source:
+    | { kind: "tender"; file_name: string; page: number; quote: string }
+    | { kind: "company"; ref: string; label?: string | null; value?: string };
+  at: string;
 }
 
 export interface BidDocuments {

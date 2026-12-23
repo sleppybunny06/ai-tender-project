@@ -7,7 +7,7 @@ import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, SectionTitle, Te
 import { Tabs } from "@/components/Tabs";
 import { type ApiError, apiBlob, apiDownload, apiSend, fetcher } from "@/lib/api";
 import { goTo } from "@/lib/navigate";
-import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
+import type { AiFill, BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
 import { BidResponse } from "./BidResponse";
 import { DocumentPreview } from "./DocumentPreview";
 import { useFileUrl, useSignatureImages } from "@/features/company/signatureImages";
@@ -24,6 +24,7 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
   const key = `tenders/${encodeURIComponent(tenderId)}/bid-documents`;
   const { data, error, mutate } = useSWR<BidDocumentsData, ApiError>(key, fetcher);
   const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState<BidDocument | null>(null);
 
@@ -76,6 +77,22 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
   }
 
   const toDraft = data.suggestions.filter((s) => !s.drafted).length + data.forms.filter((f) => !f.drafted).length;
+  const withBlanks = data.drafts.filter((d) => d.blanks > 0 && d.status !== "final" && d.source !== "annexure");
+  const fillAll = () =>
+    run("fill-all", async () => {
+      const failed: string[] = [];
+      for (const d of withBlanks) {
+        setProgress(`Filling “${d.title}”…`);
+        try {
+          await apiSend<BidDocument>("POST", `bid-documents/${encodeURIComponent(d.id)}/fill-blanks`);
+        } catch (e) {
+          failed.push(`${d.title}: ${(e as ApiError).detail}`);
+        }
+      }
+      setProgress(null);
+      await mutate();
+      if (failed.length) throw { detail: `Some blanks could not be filled. ${failed.join(" ")}` } as ApiError;
+    });
   const missingImages = (["letterhead", "signature", "seal"] as const).filter((k) => !data.images[k]);
 
   return (
@@ -86,6 +103,11 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
           description="Letters, declarations and forms for this bid, filled from the company profile and the tender. Review each one, fill any blanks, mark it final, then download the bid pack."
         />
         <div className="flex flex-wrap gap-2">
+          {data.ai && withBlanks.length > 0 && (
+            <Button variant="secondary" onClick={fillAll} disabled={busy !== null}>
+              {busy === "fill-all" ? progress ?? "Filling…" : `Fill blanks with AI (${withBlanks.length})`}
+            </Button>
+          )}
           {toDraft > 0 && (
             <Button onClick={prepareAll} disabled={busy !== null}>
               {busy === "prepare" ? "Preparing…" : `Prepare all (${toDraft})`}
@@ -103,12 +125,15 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
         </p>
         {missingImages.length > 0 && (
           <p>
-            To print your {missingImages.join(", ").replace("seal", "company seal")} on the forms, add {missingImages.length === 1 ? "it" : "them"} as an
-            image in{" "}
+            To print your {missingImages.join(", ").replace("seal", "company seal")} on the forms, add {missingImages.length === 1 ? "it" : "them"} on the{" "}
+            <Link href="/company" className="underline underline-offset-2 hover:text-ink">
+              Company page
+            </Link>{" "}
+            (signatures and seal) or as a Letterhead image in{" "}
             <Link href="/library" className="underline underline-offset-2 hover:text-ink">
               Company documents
-            </Link>{" "}
-            (types Letterhead, Signature, Company seal).
+            </Link>
+            .
           </p>
         )}
       </div>
@@ -128,6 +153,7 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <Badge tone={d.source === "ai" ? "blue" : "grey"}>{SOURCE_LABEL[d.source]}</Badge>
                   {d.status === "final" ? <Badge tone="green">Final</Badge> : <Badge tone="slate">Draft</Badge>}
+                  {(d.ai_fills?.length ?? 0) > 0 && <Badge tone="blue">{`${d.ai_fills!.length} filled by AI: check`}</Badge>}
                   {d.blanks > 0 && <Badge tone="amber">{`${d.blanks} blank${d.blanks === 1 ? "" : "s"} to fill`}</Badge>}
                 </div>
               </div>
@@ -154,6 +180,7 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
         <DraftEditor
           key={editing.id}
           doc={editing}
+          ai={data.ai}
           onClose={() => setEditing(null)}
           onSaved={async (doc) => {
             setEditing(doc);
@@ -236,7 +263,7 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
   );
 }
 
-export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClose: () => void; onSaved: (doc: BidDocument) => void | Promise<void> }) {
+export function DraftEditor({ doc, onClose, onSaved, ai = false }: { doc: BidDocument; onClose: () => void; onSaved: (doc: BidDocument) => void | Promise<void>; ai?: boolean }) {
   const id = useId();
   const [title, setTitle] = useState(doc.title);
   const [body, setBody] = useState(doc.body);
@@ -274,6 +301,12 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
     }
     void send("refill", () => apiSend<BidDocument>("POST", `${path}/refill`));
   };
+  const blanks = body.split(BLANK_MARK).length - 1;
+  const fillWithAi = () => {
+    if (dirty && !window.confirm("Save your edits first? The AI fills the saved text; unsaved edits would be lost.")) return;
+    void send("ai", () => apiSend<BidDocument>("POST", `${path}/fill-blanks`));
+  };
+  const fills = dirty ? [] : doc.ai_fills ?? [];
 
   return (
     <div className="mt-6 rounded-xl border border-line bg-subtle/60 p-4 sm:p-5">
@@ -283,7 +316,16 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
           Close
         </Button>
       </div>
-      {doc.missing.length > 0 && (
+      {fills.length > 0 && <AiFills fills={fills} />}
+      {ai && blanks > 0 && doc.status !== "final" && doc.source !== "annexure" && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-2">
+          <Button size="sm" variant="secondary" onClick={fillWithAi} disabled={busy !== null}>
+            {busy === "ai" ? "Reading the tender…" : `Fill ${blanks} blank${blanks === 1 ? "" : "s"} with AI`}
+          </Button>
+          <span>The AI fills only what the tender or your records state, and shows where each value came from.</span>
+        </div>
+      )}
+      {doc.missing.length > 0 && doc.blanks > 0 && (
         <p className="mt-2 text-[12.5px] text-ink-2">
           Not in the profile, left blank: {doc.missing.join(", ")}.{" "}
           <Link href="/company" className="underline underline-offset-2 hover:text-ink">
@@ -311,7 +353,7 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
       <div className="mt-3">
         {view === "document" && (
           <>
-            <DocumentPreview body={body} title={title} images={images} />
+            <DocumentPreview body={body} title={title} images={images} aiValues={dirty ? [] : (doc.ai_fills ?? []).map((f) => f.value)} />
             <p className="mt-1.5 text-[12px] text-ink-3">
               The signatory&rsquo;s name and date are added in the PDF. Signatures and the seal are kept on the{" "}
               <Link href="/company" className="underline underline-offset-2 hover:text-ink">
@@ -373,6 +415,43 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
 }
 
 /** The exact PDF the backend makes for the saved document (letterhead, signatory, signature and seal included). */
+const BLANK_MARK = "______________________";
+
+/** What the AI wrote into the blanks, each with the sentence it sits in and where the value came from. */
+function AiFills({ fills }: { fills: AiFill[] }) {
+  return (
+    <div className="mt-3 rounded-lg border border-[#c7d7f5] bg-[#f3f7fe] p-3.5">
+      <p className="text-[13px] font-medium text-ink">
+        The AI filled {fills.length} blank{fills.length === 1 ? "" : "s"}. Check each value before you mark the document final.
+      </p>
+      <p className="mt-0.5 text-[12px] text-ink-2">They are marked in blue in the document. To change one, use Edit text.</p>
+      <ul className="mt-2.5 space-y-2">
+        {fills.map((f, i) => (
+          <li key={i} className="rounded-md bg-white px-3 py-2 text-[12.5px] shadow-[inset_0_0_0_1px_#dbe5f7]">
+            <p className="text-ink-2">
+              {f.context.split("____").map((part, j, all) => (
+                <span key={j}>
+                  {part}
+                  {j < all.length - 1 && <mark className="doc-ai">{f.value}</mark>}
+                </span>
+              ))}
+            </p>
+            <p className="mt-1 text-[12px] text-ink-3">
+              {f.source.kind === "tender" ? (
+                <>
+                  From {f.source.file_name}, page {f.source.page}: <q className="text-ink-2">{f.source.quote}</q>
+                </>
+              ) : (
+                <>From your records: {f.source.label ?? f.source.ref}</>
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function PdfView({ path, stale, version }: { path: string; stale: boolean; version: string }) {
   const key = `${path}|${version}`;
   const [shown, setShown] = useState<{ key: string; url?: string; error?: string } | null>(null);

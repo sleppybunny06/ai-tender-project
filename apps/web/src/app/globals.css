@@ -447,3 +447,14 @@
   .doc-seal-image { max-height: 70px; max-width: 70px; object-fit: contain; opacity: 0.92; }
   .doc-sign-empty { font-family: var(--font-sans, system-ui); font-size: 11px; color: #9aa3af; align-self: flex-end; padding-bottom: 4px; }
 }
+
+@layer components {
+  /* A value the AI wrote into a blank: marked until a person checks or edits it. */
+  .doc-ai {
+    background: #e3ecfc;
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 2px;
+    box-shadow: inset 0 -1.5px 0 #6b8fd6;
+  }
+}

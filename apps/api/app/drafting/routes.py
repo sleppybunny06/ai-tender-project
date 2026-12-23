@@ -10,6 +10,7 @@ matched from the library, ready to upload to the portal.
 import hashlib
 import io
 import json
+import logging
 import posixpath
 import re
 import uuid
@@ -29,6 +30,7 @@ from app.ai.company_knowledge import company_knowledge
 from app.auth.deps import CurrentUser, SessionDep
 from app.company.routes import _get_or_create
 from app.annexures.read import form_pages
+from app.drafting.ai_blanks import live_fills
 from app.drafting.ai_draft import analyse_form, fill_form_with_ai
 from app.drafting.fill import BLANK, build_context, fill_form_text, fill_template, suggest_templates
 from app.drafting.render import Images, parse, safe_filename, to_docx, to_pdf
@@ -40,6 +42,7 @@ from app.reading.checklist import build_checklist
 from app.reading.queries import live_items, tender_or_404
 from app.reading.texts import load_pages
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["drafting"])
 
 IMAGE_TYPES = {"letterhead": "Letterhead", "signature": "Signature", "seal": "Company seal"}
@@ -68,6 +71,7 @@ class BidDocumentOut(BaseModel):
     extracted_item_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    ai_fills: list[dict] = []  # blanks Claude filled, each with its source: for a person to check
 
 
 class SuggestionOut(BaseModel):
@@ -111,7 +115,31 @@ def _out(doc: BidDocument) -> BidDocumentOut:
         id=doc.id, tender_id=doc.tender_id, template_key=doc.template_key, source=doc.source, title=doc.title, body=doc.body,
         missing=list(doc.missing or []), blanks=doc.body.count(BLANK), status=doc.status, extracted_item_id=doc.extracted_item_id,
         created_at=doc.created_at, updated_at=doc.updated_at,
+        ai_fills=live_fills(doc.body, doc.ai_fills) if doc.status != "final" else [],
     )
+
+
+async def fill_blanks_with_ai(session: AsyncSession, store: FileStore, doc: BidDocument, user_id: uuid.UUID | None) -> int:
+    """Let Claude complete the document's blanks from the tender's documents and the company's records; keeps only
+    what it can trace (app/drafting/ai_blanks.py). Returns how many it filled. AiError when Claude can't answer."""
+    from app.ai.context import tender_pages
+    from app.drafting.ai_blanks import fill_blanks
+
+    if BLANK not in doc.body:
+        return 0
+    tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
+    profile = await _profile(session, doc.company_id)
+    ctx = build_context(profile, tender)
+    knowledge = await company_knowledge(session, doc.company_id, closing_at=tender.closing_at if tender else None)
+    files = [(f.filename, pages) for f, pages in await tender_pages(session, store, tender)] if tender else []
+    async with ai_operation(session, "blank_fill", company_id=doc.company_id, tender_id=doc.tender_id, user_id=user_id):
+        body, fills = await fill_blanks(doc.body, files, ctx, knowledge)
+    if fills:
+        doc.body = body
+        doc.ai_fills = [*live_fills(body, doc.ai_fills), *fills]
+        if BLANK not in body:
+            doc.missing = []
+    return len(fills)
 
 
 async def _profile(session: AsyncSession, company_id: uuid.UUID) -> CompanyProfile:
@@ -389,7 +417,9 @@ async def _annexures_by_item(session: AsyncSession, tender: Tender) -> dict:
     return {a.extracted_item_id: a for a in rows}
 
 
-async def prepare_bid_documents(session: AsyncSession, store: FileStore, tender: Tender, user_id: uuid.UUID | None) -> int:
+async def prepare_bid_documents(
+    session: AsyncSession, store: FileStore, tender: Tender, user_id: uuid.UUID | None, fill_with_ai: bool = False,
+) -> int:
     """Draft every suggested template, and start the annexure workflow for every form of the tender that has
     neither an annexure nor a draft yet. Returns how many. Drafts already there are left as they are. Flushes;
     the caller commits."""
@@ -403,11 +433,18 @@ async def prepare_bid_documents(session: AsyncSession, store: FileStore, tender:
     for item in forms:  # an older draft of the form is replaced by the annexure's document in the bid pack
         _, new = await annexure_for_item(session, item, user_id)
         created += int(new)
+    new_docs = []
     for key, _ in suggest_templates(texts):
         if key not in have_templates and not _covered_by_forms(key, forms):
-            await _create_from_template(session, tender.company_id, user_id, tender, key, ctx)
+            new_docs.append(await _create_from_template(session, tender.company_id, user_id, tender, key, ctx))
             created += 1
     await session.flush()
+    if fill_with_ai and ai_enabled():
+        for doc in new_docs:  # what the profile and the tender's fields don't hold, Claude may find in the documents
+            try:
+                await fill_blanks_with_ai(session, store, doc, user_id)
+            except AiError as exc:
+                log.warning("blank fill skipped for %s: %s", doc.id, exc)
     if created:
         await log_activity(session, company_id=tender.company_id, user_id=user_id, action="bid_document.prepared",
                            entity_type="tender", entity_id=tender.id, details={"created": created, "automatic": user_id is None})
@@ -451,8 +488,31 @@ async def update_bid_document(doc_id: uuid.UUID, body: PatchIn, user: CurrentUse
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
     for field, value in changes.items():
         setattr(doc, field, value.strip() if field == "title" else value)
+    if "body" in changes:  # a fill the person edited away is theirs now
+        doc.ai_fills = live_fills(doc.body, doc.ai_fills)
     await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.updated",
                        entity_type="bid_document", entity_id=doc.id, details={"fields": sorted(changes)})
+    await session.commit()
+    await session.refresh(doc)
+    return _out(doc)
+
+
+@router.post("/bid-documents/{doc_id}/fill-blanks", response_model=BidDocumentOut)
+async def fill_blanks_route(doc_id: uuid.UUID, user: CurrentUser, session: SessionDep, store: StoreDep) -> BidDocumentOut:
+    """Claude completes the blanks it can trace to the tender's documents or the company's records; the rest stay
+    blank. Each fill comes back in `ai_fills` with its source, for a person to check before marking the draft final."""
+    doc = await _draft_or_404(session, user.company_id, doc_id)
+    if not ai_enabled():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, AI_OFF)
+    if doc.status == "final":
+        raise HTTPException(status.HTTP_409_CONFLICT, "the document is marked final: set it back to draft to change it")
+    try:
+        filled = await fill_blanks_with_ai(session, store, doc, user.id)
+    except AiError as exc:
+        await session.commit()  # keep the usage row
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from None
+    await log_activity(session, company_id=user.company_id, user_id=user.id, action="bid_document.ai_filled",
+                       entity_type="bid_document", entity_id=doc.id, details={"filled": filled})
     await session.commit()
     await session.refresh(doc)
     return _out(doc)
@@ -464,6 +524,7 @@ async def refill_bid_document(doc_id: uuid.UUID, user: CurrentUser, session: Ses
     doc = await _draft_or_404(session, user.company_id, doc_id)
     tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
     ctx = build_context(await _profile(session, user.company_id), tender)
+    doc.ai_fills = []
     if doc.template_key:
         doc.body, doc.missing = fill_template(BY_KEY[doc.template_key].body, ctx)
     elif doc.source == "annexure":

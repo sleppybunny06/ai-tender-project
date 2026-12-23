@@ -117,5 +117,46 @@ describe("BidDocuments", () => {
     await user.click(screen.getByRole("tab", { name: "Document" }));
     expect(screen.getByRole("heading", { level: 1, name: "New title" })).toBeInTheDocument();
   });
+
+  it("fills the blanks with AI, shows what it wrote and where from, and marks it in the document", async () => {
+    const blank = "______________________";
+    const before = draft({ body: `# Undertaking\n\nValid for ${blank} days.\n\n[[signature]]`, blanks: 1 });
+    const after = draft({
+      body: "# Undertaking\n\nValid for 90 days.\n\n[[signature]]", blanks: 0,
+      ai_fills: [{ value: "90", context: "Valid for ____ days.", source: { kind: "tender", file_name: "NIT.pdf", page: 2, quote: "Bid Validity(Days) : 90" }, at: "2026-12-23T00:00:00Z" }],
+    });
+    let filled = false;
+    server.use(
+      http.get(backend(KEY), () => HttpResponse.json({ ...empty, ai: true, drafts: [filled ? after : before] })),
+      http.post(backend("bid-documents/b1/fill-blanks"), () => {
+        filled = true;
+        return HttpResponse.json(after);
+      }),
+    );
+    renderWithSWR(<BidDocuments tenderId="t1" />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Review Covering letter for bid submission" }));
+    await user.click(screen.getByRole("button", { name: "Fill 1 blank with AI" }));
+    expect(await screen.findByText(/The AI filled 1 blank\. Check each value/)).toBeInTheDocument();
+    expect(screen.getByText(/From NIT\.pdf, page 2/)).toBeInTheDocument();
+    expect(screen.getByTitle("Filled by AI: check it")).toHaveTextContent("90");
+    expect(await screen.findByText("1 filled by AI: check")).toBeInTheDocument();
+  });
+
+  it("fills every draft's blanks with one button", async () => {
+    const blank = "______________________";
+    const calls: string[] = [];
+    server.use(
+      http.get(backend(KEY), () => HttpResponse.json({ ...empty, ai: true, drafts: [draft({ body: blank, blanks: 1 }), draft({ id: "b2", body: blank, blanks: 1 })] })),
+      http.post(backend("bid-documents/:id/fill-blanks"), ({ params }) => {
+        calls.push(String(params.id));
+        return HttpResponse.json(draft({ id: String(params.id) }));
+      }),
+    );
+    renderWithSWR(<BidDocuments tenderId="t1" />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Fill blanks with AI (2)" }));
+    await waitFor(() => expect(calls).toEqual(["b1", "b2"]));
+  });
 });
 
