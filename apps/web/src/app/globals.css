@@ -306,3 +306,129 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* A bid document laid out as an A4 page (features/drafting/DocumentPreview.tsx). Times-style serif because the
+   PDF the backend prints uses Times, and Indian tender offices expect it; sizes are the PDF's, scaled to screen. */
+@layer components {
+  .doc-desk {
+    overflow-x: auto;
+    border-radius: 10px;
+    background: #d9dee4;
+    padding: 28px 16px;
+  }
+  .doc-sheet {
+    margin: 0 auto;
+    width: 100%;
+    max-width: 794px; /* A4 at 96 dpi */
+    min-height: min(1123px, 120vh);
+    background: #fff;
+    color: #1c1c1c;
+    padding: 56px 64px 72px;
+    font-family: "Times New Roman", Tinos, "Liberation Serif", Times, serif;
+    font-size: 15px;
+    line-height: 1.55;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.12), 0 12px 32px -8px rgb(15 23 42 / 0.22);
+  }
+  @media (max-width: 640px) {
+    .doc-desk { padding: 12px 8px; }
+    .doc-sheet { padding: 28px 22px 40px; font-size: 14px; min-height: 0; }
+  }
+  .doc-letterhead {
+    display: flex;
+    align-items: flex-end;
+    min-height: 54px;
+    margin-bottom: 30px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #1f3a5f;
+    font-family: var(--font-sans, system-ui);
+    font-size: 11.5px;
+    color: #8a94a3;
+  }
+  .doc-title {
+    margin: 0 auto 1.4em;
+    max-width: 85%;
+    text-align: center;
+    font-size: 17.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+  }
+  .doc-heading {
+    margin: 1.5em 0 0.5em;
+    font-size: 15.5px;
+    font-weight: 700;
+  }
+  .doc-para {
+    margin: 0 0 0.9em;
+    text-align: justify;
+    hyphens: auto;
+  }
+  .doc-table {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .doc-table th,
+  .doc-table td {
+    border: 1px solid #7d8794;
+    padding: 6px 9px;
+    vertical-align: top;
+    text-align: left;
+  }
+  .doc-table th {
+    background: #edf1f6;
+    font-weight: 700;
+  }
+  .doc-table td.doc-label {
+    font-weight: 600;
+  }
+  .doc-table td:empty::after {
+    content: "\00a0";
+  }
+  .doc-blank {
+    background: #fff1a8;
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+  .doc-placeholder {
+    font-style: italic;
+    color: #6b7280;
+  }
+  .doc-signature {
+    margin: 2.6em 0 0 auto;
+    width: 17rem;
+    max-width: 100%;
+  }
+  .doc-signature p {
+    margin: 0 0 0.15em;
+  }
+  .doc-sign-space {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    height: 72px;
+    margin: 6px 0 4px;
+    border-bottom: 1px solid #1c1c1c;
+  }
+  .doc-seal {
+    display: grid;
+    place-items: center;
+    width: 60px;
+    height: 60px;
+    border: 1px dashed #9aa3af;
+    border-radius: 9999px;
+    font-family: var(--font-sans, system-ui);
+    font-size: 10.5px;
+    color: #9aa3af;
+  }
+  .doc-small {
+    font-size: 12.5px;
+    color: #4b5563;
+  }
+  .doc-empty {
+    text-align: center;
+    color: #8a94a3;
+  }
+}
