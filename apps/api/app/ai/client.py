@@ -46,6 +46,7 @@ OPERATIONS = {
     "assess": "Bid/no-bid eligibility assessment",
     "rank": "Ranking new tenders by relevance",
     "form_fill": "Filling a tender's form (annexure)",
+    "blank_fill": "Filling the blanks left in a bid document",
     "annexure_analysis": "Field-by-field annexure analysis",
     "bid_response": "Drafting a bid response section",
     "chat": "Ask AI assistant",

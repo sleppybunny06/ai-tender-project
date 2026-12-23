@@ -20,6 +20,6 @@ async def run_preparing(session: AsyncSession, store, tender_id: uuid.UUID) -> i
     tender = await session.get(Tender, tender_id)
     if tender is None:
         return 0
-    created = await prepare_bid_documents(session, store, tender, None)
+    created = await prepare_bid_documents(session, store, tender, None, fill_with_ai=True)
     await session.commit()
     return created

@@ -50,8 +50,31 @@ export function parseDraft(body: string): DraftBlock[] {
   return blocks;
 }
 
-/** Text with line breaks kept and blanks still to fill (runs of 4+ underscores) highlighted, as in the PDF. */
-function Text({ text }: { text: string }) {
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A line with the values the AI filled marked (they stay marked until a person edits them). */
+function AiMarked({ line, ai }: { line: string; ai: string[] }) {
+  const values = ai.filter((v) => v.trim().length > 0).sort((a, b) => b.length - a.length);
+  if (!values.length) return <>{line}</>;
+  const parts = line.split(new RegExp(`(${values.map(escape).join("|")})`));
+  return (
+    <>
+      {parts.map((p, i) =>
+        values.includes(p) ? (
+          <mark key={i} className="doc-ai" title="Filled by AI: check it">
+            {p}
+          </mark>
+        ) : (
+          <Fragment key={i}>{p}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Text with line breaks kept, blanks still to fill (runs of 4+ underscores) highlighted as in the PDF, and the
+ *  AI's values marked. */
+function Marked({ text, ai = [] }: { text: string; ai?: string[] }) {
   const lines = text.split("\n");
   return (
     <>
@@ -64,7 +87,7 @@ function Text({ text }: { text: string }) {
                 {part}
               </mark>
             ) : (
-              <Fragment key={j}>{part}</Fragment>
+              <AiMarked key={j} line={part} ai={ai} />
             ),
           )}
         </Fragment>
@@ -73,7 +96,7 @@ function Text({ text }: { text: string }) {
   );
 }
 
-function Table({ rows }: { rows: string[][] }) {
+function Table({ rows, ai = [] }: { rows: string[][]; ai?: string[] }) {
   const width = Math.max(...rows.map((r) => r.length));
   const pad = (r: string[]) => [...r, ...Array(width - r.length).fill("")];
   const [head, ...rest] = rows;
@@ -85,7 +108,7 @@ function Table({ rows }: { rows: string[][] }) {
         <tr>
           {pad(head).map((c, i) => (
             <th key={i} scope="col">
-              <Text text={c} />
+              <Marked text={c} ai={ai} />
             </th>
           ))}
         </tr>
@@ -95,7 +118,7 @@ function Table({ rows }: { rows: string[][] }) {
           <tr key={i}>
             {pad(r).map((c, j) => (
               <td key={j} className={pairs && j === 0 ? "doc-label" : undefined}>
-                <Text text={c} />
+                <Marked text={c} ai={ai} />
               </td>
             ))}
           </tr>
@@ -117,7 +140,7 @@ function Placeholder({ children }: { children: ReactNode }) {
  */
 export type PreviewImages = { letterhead?: string | null; signature?: string | null; seal?: string | null };
 
-export function DocumentPreview({ body, title, images = {} }: { body: string; title?: string; images?: PreviewImages }) {
+export function DocumentPreview({ body, title, images = {}, aiValues = [] }: { body: string; title?: string; images?: PreviewImages; aiValues?: string[] }) {
   const blocks = parseDraft(body);
   return (
     <div className="doc-desk">
@@ -136,23 +159,23 @@ export function DocumentPreview({ body, title, images = {} }: { body: string; ti
             case "h1":
               return (
                 <h1 key={i} className="doc-title">
-                  <Text text={b.text} />
+                  <Marked text={b.text} ai={aiValues} />
                 </h1>
               );
             case "h2":
               return (
                 <h2 key={i} className="doc-heading">
-                  <Text text={b.text} />
+                  <Marked text={b.text} ai={aiValues} />
                 </h2>
               );
             case "p":
               return (
                 <p key={i} className="doc-para">
-                  <Text text={b.text} />
+                  <Marked text={b.text} ai={aiValues} />
                 </p>
               );
             case "table":
-              return <Table key={i} rows={b.rows} />;
+              return <Table key={i} rows={b.rows} ai={aiValues} />;
             case "turnover":
               return (
                 <Table

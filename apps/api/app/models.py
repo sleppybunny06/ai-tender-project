@@ -239,6 +239,8 @@ class BidDocument(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(Text)
     body: Mapped[str] = mapped_column(Text)
     missing: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    # Blanks Claude filled (app/drafting/ai_blanks.py): [{value, context, source, at}], for a person to review.
+    ai_fills: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     status: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")  # draft | final
     extracted_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("extracted_items.id"))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
