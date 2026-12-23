@@ -13,6 +13,7 @@ vi.mock("@/lib/navigate", () => ({ goTo: vi.fn() }));
 const PROFILE = backend("company/profile");
 const serve = (p: CompanyProfile) => server.use(http.get(PROFILE, () => HttpResponse.json(p)));
 const turnoverRows = () => within(screen.getByRole("group", { name: "Turnover" })).getAllByRole("row").slice(1);
+const netWorthRows = () => within(screen.getByRole("group", { name: "Net worth" })).getAllByRole("row").slice(1);
 
 describe("ProfileForm", () => {
   it("offers_details_found_in_documents_and_applies_one", async () => {
@@ -101,6 +102,7 @@ describe("ProfileForm", () => {
       bank_ifsc: "SBIN0001234",
       bank_name_branch: "SBI, Main Road Ranchi",
       turnover: [{ year: "2024-25", amount_inr: "12500000.50" }],
+      net_worth: [{ year: "2024-25", amount_inr: "5000000.00" }],
       extras: { "EPF code": "JH/RNC/0000000", "ESI code": "123" },
     });
     // ~60 typed keystrokes: about 2.5 s on an idle machine, past the 5 s default when the suite runs
@@ -148,6 +150,110 @@ describe("ProfileForm", () => {
     await user.click(screen.getByRole("button", { name: "Remove year 1" }));
     expect(turnoverRows()).toHaveLength(9);
     expect(add).toBeEnabled();
+  });
+
+  it("net_worth_rows_load_edit_and_save_like_turnover", async () => {
+    serve(
+      companyProfile({
+        filled_from: {
+          "net_worth:2024-25": { library_document_id: "d5", title: "bs", doc_type: "Audited balance sheet", page: 3, quote: "q", via: "ai", at: "2026-12-10T05:30:00Z" },
+        },
+      }),
+    );
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.put(PROFILE, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(companyProfile({ net_worth: body.net_worth as CompanyProfile["net_worth"] }));
+      }),
+    );
+    renderWithSWR(<ProfileForm />);
+    const user = userEvent.setup();
+    const [first] = await waitFor(() => netWorthRows());
+    expect(within(first).getByLabelText("Net worth year 1")).toHaveValue("2024-25");
+    expect(within(first).getByLabelText("Net worth 1 (₹)")).toHaveValue("5000000.00");
+    expect(within(first).getByLabelText("Net worth 1 (₹)")).toHaveAccessibleDescription("Filled from Audited balance sheet, page 3 (read by AI).");
+
+    await user.click(screen.getByRole("button", { name: "Add net worth year" }));
+    await user.type(screen.getByLabelText("Net worth year 2"), "2023-24");
+    await user.type(screen.getByLabelText("Net worth 2 (₹)"), "4200000");
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(body!.net_worth).toEqual([
+      { year: "2024-25", amount_inr: "5000000.00" },
+      { year: "2023-24", amount_inr: "4200000" },
+    ]);
+    expect(body!.turnover).toEqual([{ year: "2024-25", amount_inr: "12500000.50" }]);
+  });
+
+  it("net_worth_errors_from_422_and_max_10_rows", async () => {
+    serve(companyProfile({ net_worth: [] }));
+    server.use(
+      http.put(PROFILE, () =>
+        HttpResponse.json(
+          { detail: [{ loc: ["body", "net_worth"], msg: "Value error, each financial year can appear once", type: "value_error" }] },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderWithSWR(<ProfileForm />);
+    const user = userEvent.setup();
+    expect(await screen.findByText("No net worth added yet.")).toBeInTheDocument();
+    const add = screen.getByRole("button", { name: "Add net worth year" });
+    for (let i = 0; i < 10; i++) await user.click(add);
+    expect(netWorthRows()).toHaveLength(10);
+    expect(add).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove net worth year 10" }));
+    expect(add).toBeEnabled();
+
+    await user.type(screen.getByLabelText("Net worth year 1"), "2024-25");
+    await user.type(screen.getByLabelText("Net worth 1 (₹)"), "1");
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    expect(await screen.findByText("each financial year can appear once")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Some fields need attention.");
+  }, 15_000);
+
+  it("leaves_net_worth_out_for_a_backend_without_it", async () => {
+    const older = companyProfile();
+    delete older.net_worth;
+    serve(older);
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.put(PROFILE, async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(older);
+      }),
+    );
+    renderWithSWR(<ProfileForm />);
+    const user = userEvent.setup();
+    expect(await screen.findByText("No net worth added yet.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(body).not.toBeNull());
+    expect(body).not.toHaveProperty("net_worth");
+  });
+
+  it("accepts_a_net_worth_suggestion_from_a_document", async () => {
+    serve(companyProfile({ net_worth: [] }));
+    let accepted: unknown = null;
+    server.use(
+      http.get(backend("company/profile/suggestions"), () =>
+        HttpResponse.json(
+          accepted
+            ? []
+            : [{ field: "net_worth:2024-25", value: "6100000.00", current: null, library_document_id: "d5", title: "Balance sheet 2024-25", doc_type: "Audited balance sheet", page: 3, quote: "Net worth 61,00,000", via: "ai" }],
+        ),
+      ),
+      http.post(backend("company/profile/suggestions/accept"), async ({ request }) => {
+        accepted = await request.json();
+        return HttpResponse.json(companyProfile({ net_worth: [{ year: "2024-25", amount_inr: "6100000.00" }] }));
+      }),
+    );
+    renderWithSWR(<ProfileForm />);
+    const user = userEvent.setup();
+    expect(await screen.findByText(/Net worth 2024-25:/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use Net worth 2024-25 from Balance sheet 2024-25" }));
+    await waitFor(() => expect(accepted).toEqual({ field: "net_worth:2024-25", library_document_id: "d5" }));
+    expect(await screen.findByLabelText("Net worth 1 (₹)")).toHaveValue("6100000.00");
   });
 
   it("warns before leaving with unsaved changes", async () => {

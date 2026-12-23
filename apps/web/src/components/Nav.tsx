@@ -19,6 +19,7 @@ const ICONS: Record<string, ReactNode> = {
   templates: <path d="M4 2.5h6l2.5 2.5v8.5h-8.5zM10 2.5V5h2.5M5.5 8h5M5.5 10.5h5" />,
   company: <path d="M2.5 13.5v-9l5-2 5 2v9M2.5 13.5h10M6 7h.5M9.5 7h.5M6 10h.5M9.5 10h.5" />,
   status: <path d="M1.75 8.5h2.5l2-4.5 3.5 8 2-3.5h2.5" />,
+  usage: <path d="M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3" />,
   users: <path d="M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 13.5c.5-2.5 2.25-4 4.5-4s4 1.5 4.5 4M11 3a2.25 2.25 0 0 1 0 4.5M12.5 9.75c1.1.6 1.8 1.9 2 3.75" />,
 };
 
@@ -44,7 +45,11 @@ const GROUPS: { label: string; links: NavLink[] }[] = [
   },
   { label: "System", links: [{ href: "/status", label: "Crawl status", icon: "status" }] },
 ];
-const USERS_LINK: NavLink = { href: "/settings/users", label: "Users", icon: "users" };
+// Admin-only pages (the backend refuses the rest of the team too).
+const ADMIN_LINKS: NavLink[] = [
+  { href: "/settings/users", label: "Users", icon: "users" },
+  { href: "/settings/ai-usage", label: "AI usage", icon: "usage" },
+];
 
 function isActive(href: string, pathname: string) {
   if (href === "/tenders") return pathname === "/tenders" || /^\/tenders\/(?!new)/.test(pathname);
@@ -72,7 +77,7 @@ export function Nav() {
   const pathname = usePathname();
   const { data: me } = useMe();
   const [open, setOpen] = useState(false);
-  const groups = me?.role === "admin" ? GROUPS.map((g) => (g.label === "System" ? { ...g, links: [...g.links, USERS_LINK] } : g)) : GROUPS;
+  const groups = me?.role === "admin" ? GROUPS.map((g) => (g.label === "System" ? { ...g, links: [...g.links, ...ADMIN_LINKS] } : g)) : GROUPS;
 
   // Close the drawer when the page changes (during render, so it never paints open) or on Escape.
   const [seenPath, setSeenPath] = useState(pathname);

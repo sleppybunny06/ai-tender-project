@@ -24,6 +24,7 @@ describe("Nav", () => {
     expect(screen.getByRole("link", { name: "Tenders" })).toHaveAttribute("href", "/tenders");
     expect(screen.getByRole("link", { name: "Watch list" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "AI usage" })).not.toBeInTheDocument();
   });
 
   it("nav_shows_company_links", async () => {
@@ -38,6 +39,7 @@ describe("Nav", () => {
     server.use(me("admin"));
     renderWithSWR(<Nav />);
     expect(await screen.findByRole("link", { name: "Users" })).toHaveAttribute("href", "/settings/users");
+    expect(screen.getByRole("link", { name: "AI usage" })).toHaveAttribute("href", "/settings/ai-usage");
   });
 
   it("sign_out_posts_logout_and_goes_to_login", async () => {

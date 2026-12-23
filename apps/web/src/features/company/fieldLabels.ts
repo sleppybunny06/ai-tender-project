@@ -18,9 +18,11 @@ export const FIELD_LABELS: Record<string, string> = {
   valid_from: "Valid from",
   valid_until: "Valid until",
   doc_type: "Document type",
+  net_worth: "Net worth",
 };
 
 export function fieldLabel(key: string): string {
   if (key.startsWith("turnover:")) return `Turnover ${key.slice(9)}`;
+  if (key.startsWith("net_worth:")) return `Net worth ${key.slice(10)}`;
   return FIELD_LABELS[key] ?? key;
 }

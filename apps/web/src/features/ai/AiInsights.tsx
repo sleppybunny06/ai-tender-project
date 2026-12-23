@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import useSWR from "swr";
-import { Badge, Button, Card, ErrorPanel, Eyebrow, cx } from "@/components/ui";
+import { Badge, Button, Card, ErrorPanel, Eyebrow, Notice, cx } from "@/components/ui";
 import { type ApiError, apiSend, fetcher } from "@/lib/api";
 import { formatIst } from "@/lib/format";
-import type { AiStatus, Assessment, Tender } from "@/lib/types";
+import type { AiStatus, Assessment, AssessmentResponse, Tender } from "@/lib/types";
+import { EligibilityDetails, RECOMMENDATION } from "./EligibilityAssessment";
+import { aiErrorMessage } from "./evidence";
 
 const VERDICT: Record<Assessment["verdict"], { label: string; tone: "green" | "red" | "amber" }> = {
   bid: { label: "Bid", tone: "green" },
@@ -34,25 +36,32 @@ function List({ title, items }: { title: string; items: string[] }) {
 /** Claude's summary and risks from reading the documents, and the bid/no-bid assessment. */
 export function AiInsights({ tender, onChanged }: { tender: Tender; onChanged: () => void }) {
   const { data: status } = useAiStatus();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"assess" | "force" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The latest POST answer: shown at once (the tender refetch follows) and the only place `reused` is given.
+  const [fresh, setFresh] = useState<Assessment | null>(null);
   const reading = tender.ai?.reading;
-  const assessment = tender.ai?.assessment;
+  const assessment = fresh ?? tender.ai?.assessment;
 
   if (!status?.enabled && !reading && !assessment) return null;
 
-  async function assess() {
-    setBusy(true);
+  /** force: assess again even when nothing it depends on has changed (otherwise the stored answer is reused). */
+  async function assess(force: boolean) {
+    setBusy(force ? "force" : "assess");
     setError(null);
     try {
-      await apiSend("POST", `ai/tenders/${tender.id}/assessment`);
+      const res = await apiSend<AssessmentResponse>("POST", `ai/tenders/${encodeURIComponent(tender.id)}/assessment${force ? "?force=true" : ""}`);
+      setFresh(res.assessment);
       onChanged();
     } catch (e) {
-      setError((e as ApiError).detail);
+      setError(aiErrorMessage(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
+
+  const verdict = assessment?.recommendation ? RECOMMENDATION[assessment.recommendation] : assessment ? VERDICT[assessment.verdict] : null;
+  const perCriterion = assessment?.criteria !== undefined;
 
   return (
     <Card className="space-y-6 sm:p-7">
@@ -63,11 +72,21 @@ export function AiInsights({ tender, onChanged }: { tender: Tender; onChanged: (
             Read by Claude from the documents{reading ? ` · ${formatIst(reading.at)}` : ""}. Check anything important against the source.
           </p>
         </div>
-        {status?.enabled && (
-          <Button variant={assessment ? "secondary" : "primary"} size="sm" onClick={assess} disabled={busy}>
-            {busy ? "Assessing… (up to a minute)" : assessment ? "Assess again" : "Should we bid?"}
-          </Button>
-        )}
+        {status?.enabled &&
+          (assessment ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" size="sm" onClick={() => assess(false)} disabled={busy !== null}>
+                {busy === "assess" ? "Checking…" : "Update assessment"}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => assess(true)} disabled={busy !== null}>
+                {busy === "force" ? "Assessing… (up to a minute)" : "Re-assess"}
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" onClick={() => assess(false)} disabled={busy !== null}>
+              {busy ? "Assessing… (up to a minute)" : "Should we bid?"}
+            </Button>
+          ))}
       </div>
       {error && <ErrorPanel message={error} />}
 
@@ -81,15 +100,22 @@ export function AiInsights({ tender, onChanged }: { tender: Tender; onChanged: (
         <p className="text-[13.5px] text-ink-2">No AI summary yet: it appears after the documents are read.</p>
       )}
 
-      {assessment && (
+      {assessment && verdict && (
         <div className="space-y-4 border-t border-line pt-5">
           <div className="flex flex-wrap items-center gap-3">
-            <Badge tone={VERDICT[assessment.verdict].tone}>{VERDICT[assessment.verdict].label}</Badge>
+            <Badge tone={verdict.tone}>{verdict.label}</Badge>
             <span className="text-[13px] tabular-nums text-ink-2">Fit {assessment.fit_score}/100</span>
             <span className="text-[12px] text-ink-3">assessed {formatIst(assessment.at)}</span>
           </div>
+          {assessment.reused && (
+            <Notice tone="info">
+              Nothing this assessment depends on (criteria, company records, checks) has changed, so the saved result was shown without a new AI call. Use
+              Re-assess to run it again anyway.
+            </Notice>
+          )}
           <p className="text-[14px] leading-relaxed text-ink">{assessment.summary}</p>
-          {assessment.gaps.length > 0 && (
+          {perCriterion && <EligibilityDetails assessment={assessment} />}
+          {!perCriterion && assessment.gaps.length > 0 && (
             <div>
               <p className="text-[12px] font-medium text-ink-2">Gaps</p>
               <ul className="mt-1.5 space-y-2">

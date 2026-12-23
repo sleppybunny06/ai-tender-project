@@ -7,6 +7,8 @@ import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, SectionTitle, Te
 import { type ApiError, apiDownload, apiSend, fetcher } from "@/lib/api";
 import { goTo } from "@/lib/navigate";
 import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
+import { BidResponse } from "./BidResponse";
+import { FormAnalysis } from "./FormAnalysis";
 
 const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI", annexure: "Annexure" };
 
@@ -167,27 +169,42 @@ export function BidDocuments({ tenderId, portalRef }: { tenderId: string; portal
         {data.forms.length === 0 ? (
           <p className="mt-2 text-[12.5px] text-ink-2">No forms found in the tender&apos;s documents. Upload an annexure to fill it.</p>
         ) : (
-          <ul className="mt-2 space-y-2">
+          <ul className="mt-2 space-y-4">
             {data.forms.map((f) => (
-              <li key={f.extracted_item_id} className="flex items-start justify-between gap-3 text-[13px]">
-                <span className="text-ink-2">
-                  <span className="text-ink">{f.title}</span>
-                  {f.filename ? ` · ${f.filename}${f.page ? `, page ${f.page}` : ""}` : ""}
-                </span>
-                {f.annexure_id ? (
-                  <Link href={`/annexures/${f.annexure_id}`} aria-label={`Open ${f.title}`} className="shrink-0 text-[12.5px] font-medium text-accent hover:underline">
-                    Open
-                  </Link>
-                ) : (
-                  <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => fillForm(f.extracted_item_id)} aria-label={`Fill ${f.title}`}>
-                    {busy === `form:${f.extracted_item_id}` ? "Starting…" : "Fill this annexure"}
-                  </Button>
-                )}
+              <li key={f.extracted_item_id} className="space-y-2">
+                <div className="flex items-start justify-between gap-3 text-[13px]">
+                  <span className="text-ink-2">
+                    <span className="text-ink">{f.title}</span>
+                    {f.filename ? ` · ${f.filename}${f.page ? `, page ${f.page}` : ""}` : ""}
+                  </span>
+                  {f.annexure_id ? (
+                    <Link href={`/annexures/${f.annexure_id}`} aria-label={`Open ${f.title}`} className="shrink-0 text-[12.5px] font-medium text-accent hover:underline">
+                      Open
+                    </Link>
+                  ) : (
+                    <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => fillForm(f.extracted_item_id)} aria-label={`Fill ${f.title}`}>
+                      {busy === `form:${f.extracted_item_id}` ? "Starting…" : "Fill this annexure"}
+                    </Button>
+                  )}
+                </div>
+                {data.ai && <FormAnalysis tenderId={tenderId} itemId={f.extracted_item_id} title={f.title} />}
               </li>
             ))}
           </ul>
         )}
       </div>
+
+      {data.ai && (
+        <div className="mt-6">
+          <BidResponse
+            tenderId={tenderId}
+            onCreated={async () => {
+              await mutate();
+            }}
+            onReview={setEditing}
+          />
+        </div>
+      )}
 
       {data.suggestions.some((s) => !s.drafted) && (
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
