@@ -22,6 +22,8 @@ const BODY_KEYS = [
 export function profileBody(p: Profile, change: { directors?: Director[]; experience?: ExperienceEntry[] }) {
   const body: Record<string, unknown> = {};
   for (const k of BODY_KEYS) body[k] = p[k];
+  // Net worth only when the backend sent it: older ones refuse the field, newer ones would clear it if left out.
+  if (p.net_worth !== undefined) body.net_worth = p.net_worth;
   return { ...body, ...change };
 }
 

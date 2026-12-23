@@ -8,6 +8,7 @@ import type { CompanyProfile, FilledFrom, ProfileSuggestion } from "@/lib/types"
 import { fieldLabel } from "./fieldLabels";
 
 const MAX_TURNOVER = 10;
+const MAX_NET_WORTH = 10;
 const PROFILE_KEY = "company/profile";
 
 const TEXT_KEYS = [
@@ -30,7 +31,16 @@ type TextKey = (typeof TEXT_KEYS)[number];
 const UPPER: ReadonlySet<TextKey> = new Set(["pan", "gstin", "bank_ifsc"]);
 
 type Row = { id: number; a: string; b: string };
-type FormState = { text: Record<TextKey, string>; year: string; turnover: Row[]; extras: Row[] };
+type FormState = {
+  text: Record<TextKey, string>;
+  year: string;
+  turnover: Row[];
+  netWorth: Row[];
+  /** Whether the backend knows net worth (older ones leave it out of the profile and refuse it in a PUT). */
+  netWorthKnown: boolean;
+  extras: Row[];
+};
+type RowList = "turnover" | "netWorth" | "extras";
 
 let nextRowId = 1;
 const row = (a = "", b = ""): Row => ({ id: nextRowId++, a, b });
@@ -41,6 +51,8 @@ function toState(p: CompanyProfile): FormState {
     text,
     year: p.year_of_incorporation === null ? "" : String(p.year_of_incorporation),
     turnover: p.turnover.map((t) => row(t.year, t.amount_inr)),
+    netWorth: (p.net_worth ?? []).map((t) => row(t.year, t.amount_inr)),
+    netWorthKnown: p.net_worth !== undefined,
     extras: Object.entries(p.extras).map(([k, v]) => row(k, v)),
   };
 }
@@ -49,10 +61,13 @@ function toState(p: CompanyProfile): FormState {
 function toBody(s: FormState) {
   const extras: Record<string, string> = {};
   for (const r of s.extras) if (r.a.trim() || r.b.trim()) extras[r.a.trim()] = r.b;
+  const years = (rows: Row[]) => rows.filter((r) => r.a.trim() || r.b.trim()).map((r) => ({ year: r.a.trim(), amount_inr: r.b.trim() }));
+  const netWorth = years(s.netWorth);
   return {
     ...s.text,
     year_of_incorporation: s.year.trim() === "" ? null : Number(s.year),
-    turnover: s.turnover.filter((r) => r.a.trim() || r.b.trim()).map((r) => ({ year: r.a.trim(), amount_inr: r.b.trim() })),
+    turnover: years(s.turnover),
+    ...(s.netWorthKnown || netWorth.length > 0 ? { net_worth: netWorth } : {}),
     extras,
   };
 }
@@ -165,7 +180,12 @@ function Editor({ initial, onSaved }: { initial: CompanyProfile; onSaved: (p: Co
     setState(fn);
   }
   const setText = (k: TextKey, v: string) => update((s) => ({ ...s, text: { ...s.text, [k]: UPPER.has(k) ? v.toUpperCase() : v } }));
-  const setRows = (list: "turnover" | "extras", rows: Row[]) => update((s) => ({ ...s, [list]: rows }));
+  const setRows = (list: RowList, rows: Row[]) => update((s) => ({ ...s, [list]: rows }));
+  /** "Filled from …" for a financial-year row, keyed like the backend's filled_from ("turnover:2024-25"). */
+  const yearHint = (prefix: "turnover" | "net_worth", rows: Row[]) => (i: number) => {
+    const year = rows[i]?.a.trim();
+    return year ? sourceHint(initial.filled_from?.[`${prefix}:${year}`]) : undefined;
+  };
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -258,6 +278,26 @@ function Editor({ initial, onSaved }: { initial: CompanyProfile; onSaved: (p: Co
         addLabel="Add year"
         max={MAX_TURNOVER}
         maxNote={`At most ${MAX_TURNOVER} years.`}
+        numeric
+        hintFor={yearHint("turnover", state.turnover)}
+      />
+
+      <RowsSection
+        title="Net worth"
+        help="Net worth at the end of each financial year, as on the audited balance sheet or CA certificate."
+        rows={state.netWorth}
+        onChange={(rows) => setRows("netWorth", rows)}
+        heads={["Financial year", "Net worth (₹)"]}
+        labels={(i) => [`Net worth year ${i}`, `Net worth ${i} (₹)`, `Remove net worth year ${i}`]}
+        placeholders={["2024-25", "5000000"]}
+        errorFor={(i, part) => errors[`net_worth.${i}.${part === 0 ? "year" : "amount_inr"}`]}
+        listError={errors.net_worth}
+        empty="No net worth added yet."
+        addLabel="Add net worth year"
+        max={MAX_NET_WORTH}
+        maxNote={`At most ${MAX_NET_WORTH} years.`}
+        numeric
+        hintFor={yearHint("net_worth", state.netWorth)}
       />
 
       <RowsSection
@@ -374,6 +414,10 @@ function RowsSection(props: {
   addLabel: string;
   max: number;
   maxNote: string;
+  /** Amounts: a decimal keypad on phones. */
+  numeric?: boolean;
+  /** A grey line under a row, e.g. which document filled it. */
+  hintFor?: (index: number) => string | undefined;
 }) {
   const id = useId();
   const full = props.rows.length >= props.max;
@@ -400,6 +444,7 @@ function RowsSection(props: {
                 const [labelA, labelB, removeLabel] = props.labels(i + 1);
                 const errA = props.errorFor(i, 0);
                 const errB = props.errorFor(i, 1);
+                const hint = props.hintFor?.(i);
                 return (
                   <tr key={r.id} className="align-top">
                     <td className="py-1.5 pr-2">
@@ -422,15 +467,21 @@ function RowsSection(props: {
                         aria-label={labelB}
                         value={r.b}
                         placeholder={props.placeholders[1]}
-                        inputMode={props.title === "Turnover" ? "decimal" : undefined}
+                        inputMode={props.numeric ? "decimal" : undefined}
                         aria-invalid={errB ? true : undefined}
-                        aria-describedby={errB ? `${id}-${r.id}-b` : undefined}
+                        aria-describedby={errB ? `${id}-${r.id}-b` : hint ? `${id}-${r.id}-hint` : undefined}
                         onChange={(e) => change(i, "b", e.target.value)}
                       />
-                      {errB && (
+                      {errB ? (
                         <p id={`${id}-${r.id}-b`} className="mt-1 text-[12px] text-red-700">
                           {errB}
                         </p>
+                      ) : (
+                        hint && (
+                          <p id={`${id}-${r.id}-hint`} className="mt-1 text-[12px] text-ink-3">
+                            {hint}
+                          </p>
+                        )
                       )}
                     </td>
                     <td className="w-px py-1.5">
