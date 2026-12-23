@@ -432,3 +432,18 @@
     color: #8a94a3;
   }
 }
+
+@layer components {
+  .doc-letterhead-image {
+    display: block;
+    width: 100%;
+    max-height: 140px;
+    object-fit: contain;
+    object-position: left;
+    margin-bottom: 26px;
+  }
+  .doc-sign-space { justify-content: space-between; gap: 10px; }
+  .doc-sign-image { max-height: 64px; max-width: 170px; object-fit: contain; }
+  .doc-seal-image { max-height: 70px; max-width: 70px; object-fit: contain; opacity: 0.92; }
+  .doc-sign-empty { font-family: var(--font-sans, system-ui); font-size: 11px; color: #9aa3af; align-self: flex-end; padding-bottom: 4px; }
+}

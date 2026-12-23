@@ -94,32 +94,63 @@ def test_signer_is_found_by_din_not_position():
     assert ctx["signatory.name"] is None  # the chosen director is gone: ask, don't sign as someone else
 
 
-async def test_director_signing_leaves_out_the_signature_image(fclient, admin_user, auth_headers, session, store, company, monkeypatch):
-    from app.drafting import routes as drafting_routes
-    from app.drafting.render import Images
+def _png(seed: int) -> bytes:
+    import pymupdf
 
-    session.add(CompanyProfile(company_id=company.id, **PROFILE, directors=[{"name": "S. Devi", "din": "07654321"}]))
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4 + seed, 4), False)
+    pix.set_rect(pix.irect, (seed * 40 % 256, 0, 0))
+    return pix.tobytes("png")
+
+
+async def _signature(fclient, headers, seed: int, title: str) -> str:
+    r = await fclient.post("/library", headers=headers, data={"doc_type": "Signature", "title": title},
+                           files={"file": (f"{title}.png", _png(seed), "image/png")})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.parametrize("own_signature", [False, True])
+async def test_a_director_signs_with_their_own_signature_only(fclient, admin_user, auth_headers, session, store, company,
+                                                              monkeypatch, own_signature):
+    from app.drafting import routes as drafting_routes
+
+    headers = auth_headers(admin_user)
+    profile_sig = await _signature(fclient, headers, 1, "Signatory")
+    devi_sig = await _signature(fclient, headers, 2, "S Devi") if own_signature else None
+    session.add(CompanyProfile(company_id=company.id, **PROFILE,
+                               directors=[{"name": "S. Devi", "din": "07654321", "signature_document_id": devi_sig}]))
     doc = BidDocument(company_id=company.id, source="annexure", title="A", body="# A\n\n[[signature]]", missing=[])
     session.add(doc)
     await session.flush()
     session.add(Annexure(company_id=company.id, title="A", source="upload", steps={}, bid_document_id=doc.id,
                          signatory={"kind": "director", "index": 0, "din": "07654321", "name": "S. Devi"}))
     await session.commit()
-
-    async def images(*args, **kwargs):
-        return Images(signature=b"sig", seal=b"seal"), {}
-
     seen = {}
 
     def fake_pdf(blocks, ctx, turnover, imgs=None, letterhead=True, review=None):
         seen["images"], seen["name"] = imgs, ctx["signatory.name"]
         return b"%PDF-1.4"
 
-    monkeypatch.setattr(drafting_routes, "library_images", images)
     monkeypatch.setattr(drafting_routes, "to_pdf", fake_pdf)
-    r = await fclient.get(f"/bid-documents/{doc.id}/file", headers=auth_headers(admin_user))
+    r = await fclient.get(f"/bid-documents/{doc.id}/file", headers=headers)
     assert r.status_code == 200
-    assert seen["name"] == "S. Devi" and seen["images"].signature is None and seen["images"].seal == b"seal"
+    assert seen["name"] == "S. Devi"
+    # Never the profile signatory's signature for a director: theirs, or none (they sign by hand).
+    assert seen["images"].signature == (_png(2) if own_signature else None)
+    assert profile_sig  # the profile signatory has one in the Library all along
+
+
+async def test_the_profile_signatory_never_signs_with_a_directors_signature(fclient, admin_user, auth_headers, session, store, company):
+    from app.drafting.routes import library_images
+
+    headers = auth_headers(admin_user)
+    await _signature(fclient, headers, 1, "Signatory")
+    devi_sig = await _signature(fclient, headers, 2, "S Devi")  # newer, but a director's
+    session.add(CompanyProfile(company_id=company.id, **PROFILE,
+                               directors=[{"name": "S. Devi", "din": "07654321", "signature_document_id": devi_sig}]))
+    await session.commit()
+    images, present = await library_images(session, store, company.id)
+    assert images.signature == _png(1) and present["signature"]
 
 
 # --- labels that only look like company details ------------------------------------------------------------
