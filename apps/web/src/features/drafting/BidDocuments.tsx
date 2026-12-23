@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import useSWR from "swr";
 import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, SectionTitle, Textarea, cx } from "@/components/ui";
-import { type ApiError, apiDownload, apiSend, fetcher } from "@/lib/api";
+import { Tabs } from "@/components/Tabs";
+import { type ApiError, apiBlob, apiDownload, apiSend, fetcher } from "@/lib/api";
 import { goTo } from "@/lib/navigate";
 import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
 import { BidResponse } from "./BidResponse";
+import { DocumentPreview } from "./DocumentPreview";
 import { FormAnalysis } from "./FormAnalysis";
 
 const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI", annexure: "Annexure" };
@@ -239,6 +241,7 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
   const [body, setBody] = useState(doc.body);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"document" | "edit" | "pdf">("document");
   const dirty = title !== doc.title || body !== doc.body;
   const path = `bid-documents/${encodeURIComponent(doc.id)}`;
 
@@ -286,19 +289,50 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
         Title
       </label>
       <Input id={`${id}-title`} className="mt-1 w-full" value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
-      <label htmlFor={`${id}-body`} className="mt-4 block text-[12.5px] font-medium text-ink-2">
-        Text
-      </label>
-      <Textarea
-        id={`${id}-body`}
-        className={cx("mt-1 w-full font-mono text-[12.5px] leading-relaxed")}
-        rows={18}
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-      />
-      <p className="mt-1.5 text-[12px] text-ink-3">
-        “# ” starts a heading; a blank line starts a new paragraph; “| a | b |” lines make a table; [[signature]] is where the signatory signs. Blanks (______) are for you to fill.
-      </p>
+      <div className="mt-4">
+        <Tabs
+          label="How to show the document"
+          value={view}
+          onChange={setView}
+          items={[
+            { value: "document", label: "Document" },
+            { value: "edit", label: "Edit text" },
+            { value: "pdf", label: "PDF" },
+          ]}
+        />
+      </div>
+      <div className="mt-3">
+        {view === "document" && (
+          <>
+            <DocumentPreview body={body} title={title} />
+            <p className="mt-1.5 text-[12px] text-ink-3">
+              The letterhead, the signatory&rsquo;s name and the signature and seal are added from the Library and profile in the PDF. Highlighted blanks are still to fill: use{" "}
+              <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => setView("edit")}>
+                Edit text
+              </button>
+              .
+            </p>
+          </>
+        )}
+        {view === "edit" && (
+          <>
+            <label htmlFor={`${id}-body`} className="sr-only">
+              Text
+            </label>
+            <Textarea
+              id={`${id}-body`}
+              className={cx("w-full font-mono text-[12.5px] leading-relaxed")}
+              rows={18}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+            <p className="mt-1.5 text-[12px] text-ink-3">
+              “# ” starts a heading; a blank line starts a new paragraph; “| a | b |” lines make a table; [[signature]] is where the signatory signs. Blanks (______) are for you to fill. “Document” shows the result as you type.
+            </p>
+          </>
+        )}
+        {view === "pdf" && <PdfView path={`${path}/file?format=pdf`} stale={dirty} version={`${doc.title}|${doc.body}`} />}
+      </div>
       {error && (
         <p role="alert" className="mt-3 text-[13px] text-bad">
           {error}
@@ -323,6 +357,50 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The exact PDF the backend makes for the saved document (letterhead, signatory, signature and seal included). */
+export function PdfView({ path, stale, version }: { path: string; stale: boolean; version: string }) {
+  const key = `${path}|${version}`;
+  const [shown, setShown] = useState<{ key: string; url?: string; error?: string } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    let made: string | null = null;
+    apiBlob(path).then(
+      (blob) => {
+        if (!live) return;
+        try {
+          made = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+          setShown({ key, url: made });
+        } catch {
+          setShown({ key, error: "This browser can't show the PDF here. Use Download PDF." });
+        }
+      },
+      (e: ApiError) => live && setShown({ key, error: e.detail }),
+    );
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [path, key]);
+
+  const current = shown?.key === key ? shown : null;
+  const url = current?.url ?? null;
+  const error = current?.error ?? null;
+
+  return (
+    <div>
+      {stale && <p className="mb-2 text-[12.5px] text-ink-2">This is the saved version. Save to see your latest edits in the PDF.</p>}
+      {error ? (
+        <ErrorPanel message={error} />
+      ) : url ? (
+        <iframe title="PDF of the document" src={url} className="h-[75vh] min-h-[480px] w-full rounded-lg border border-line bg-white" />
+      ) : (
+        <LinesSkeleton label="Making the PDF" lines={6} />
+      )}
     </div>
   );
 }

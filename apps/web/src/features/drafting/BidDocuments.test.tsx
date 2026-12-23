@@ -101,4 +101,21 @@ describe("BidDocuments", () => {
     await user.click(screen.getByRole("button", { name: "Mark final" }));
     await waitFor(() => expect(patched).toMatchObject({ status: "final", title: "Covering letter for bid submission" }));
   });
+
+  it("shows a draft as a document first, and the text editor and document stay in step", async () => {
+    server.use(http.get(backend(KEY), () => HttpResponse.json({ ...empty, drafts: [draft()] })));
+    renderWithSWR(<BidDocuments tenderId="t1" />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Review Covering letter for bid submission" }));
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { level: 1, name: "Covering letter" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Text" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Edit text" }));
+    const text = screen.getByRole("textbox", { name: "Text" });
+    await user.clear(text);
+    await user.type(text, "# New title");
+    await user.click(screen.getByRole("tab", { name: "Document" }));
+    expect(screen.getByRole("heading", { level: 1, name: "New title" })).toBeInTheDocument();
+  });
 });
+

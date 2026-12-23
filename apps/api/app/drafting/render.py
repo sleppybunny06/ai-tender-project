@@ -101,18 +101,20 @@ def signature_lines(ctx: dict) -> tuple[str, list[str]]:
 # --- PDF -----------------------------------------------------------------------------------------
 
 _CSS = """
-* { font-family: sans-serif; }
-body { font-size: 10.5pt; line-height: 1.45; color: #111; }
-h1 { font-size: 13.5pt; text-align: center; margin: 4pt 0 12pt 0; font-weight: bold; }
-h2 { font-size: 11.5pt; margin: 10pt 0 6pt 0; font-weight: bold; }
-p { margin: 0 0 9pt 0; text-align: justify; }
-table { border-collapse: collapse; width: 100%; margin: 4pt 0 12pt 0; }
-td, th { border: 0.6pt solid #555; padding: 3pt 5pt; vertical-align: top; font-size: 10pt; }
-th { background-color: #eeeeee; font-weight: bold; text-align: left; }
-.sig { margin-top: 18pt; }
+* { font-family: serif; }
+body { font-size: 11pt; line-height: 1.5; color: #1c1c1c; }
+h1 { font-size: 13pt; text-align: center; margin: 2pt 30pt 14pt 30pt; font-weight: bold; text-decoration: underline; }
+h2 { font-size: 11.5pt; margin: 12pt 0 5pt 0; font-weight: bold; }
+p { margin: 0 0 8pt 0; text-align: justify; }
+table { border-collapse: collapse; width: 100%; margin: 5pt 0 12pt 0; }
+td, th { border: 0.6pt solid #7d8794; padding: 4pt 6pt; vertical-align: top; font-size: 10.5pt; text-align: left; }
+th { background-color: #edf1f6; font-weight: bold; }
+td.label { font-weight: bold; }
+.sig { margin-top: 26pt; margin-left: 52%; }
 .sig p { margin: 0 0 2pt 0; text-align: left; }
-.letterhead { margin-bottom: 10pt; }
-.blank { background-color: #fff176; }
+.sig .note { font-size: 9.5pt; color: #4b5563; }
+.letterhead { margin-bottom: 12pt; }
+.blank { background-color: #fff1a8; }
 table.review td { border: 1pt solid #b45309; background-color: #fffbeb; font-size: 9.5pt; padding: 5pt 7pt; }
 """
 
@@ -145,9 +147,14 @@ def to_html(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
         elif block.kind in ("table", "turnover"):
             rows = block.rows if block.kind == "table" else turnover_rows(turnover)
             out = ["<table>"]
+            pairs = max(len(r) for r in rows) == 2  # "particular | details": the left column is the label
             for i, row in enumerate(rows):
-                tag = "th" if i == 0 else "td"
-                out.append("<tr>" + "".join(f"<{tag}>{_cell(c)}</{tag}>" for c in row) + "</tr>")
+                if i == 0:
+                    out.append("<tr>" + "".join(f"<th>{_cell(c)}</th>" for c in row) + "</tr>")
+                else:
+                    out.append("<tr>" + "".join(
+                        f'<td class="label">{_cell(c)}</td>' if pairs and j == 0 else f"<td>{_cell(c)}</td>"
+                        for j, c in enumerate(row)) + "</tr>")
             out.append("</table>")
             parts.append("".join(out))
         elif block.kind == "signature":
@@ -159,7 +166,7 @@ def to_html(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
             if images.seal:
                 pics.append('<img src="seal" height="58"/>')
             sig.append(f"<p>{'&#160;&#160;'.join(pics) if pics else '<br/><br/>'}</p>")
-            sig.append("<p>(Signature of the authorised signatory with seal)</p>")
+            sig.append('<p class="note">(Signature of the authorised signatory with seal)</p>')
             sig += [f"<p>{_cell(line)}</p>" for line in lines]
             sig.append("</div>")
             parts.append("".join(sig))
@@ -233,8 +240,8 @@ def to_docx(blocks: list[Block], ctx: dict, turnover: list[dict], images: Images
     section.left_margin = section.right_margin = Mm(18)
     section.top_margin = section.bottom_margin = Mm(16)
     style = doc.styles["Normal"]
-    style.font.name = "Calibri"
-    style.font.size = Pt(10.5)
+    style.font.name = "Times New Roman"
+    style.font.size = Pt(11)
     if review:
         _review_docx(doc, review)
     if letterhead and images.letterhead:

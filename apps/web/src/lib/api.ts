@@ -114,7 +114,8 @@ export function apiUpload<T>(path: string, form: FormData): Promise<T> {
  * Unlike stored files there is no signed URL: the request needs the session, so the browser fetches it and
  * hands the bytes to a temporary link.
  */
-export async function apiDownload(path: string, filename: string): Promise<void> {
+/** Fetch a generated file and return it as a Blob (e.g. to show a PDF in the page). */
+export async function apiBlob(path: string): Promise<Blob> {
   let res: Response;
   try {
     res = await fetch(`/api/backend/${path}`, { credentials: "same-origin" });
@@ -122,7 +123,11 @@ export async function apiDownload(path: string, filename: string): Promise<void>
     throw new ApiError(0, UNREACHABLE_TEXT);
   }
   if (!res.ok) await handle(res);
-  const url = URL.createObjectURL(await res.blob());
+  return res.blob();
+}
+
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  const url = URL.createObjectURL(await apiBlob(path));
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;

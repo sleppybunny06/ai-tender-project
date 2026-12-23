@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import useSWR from "swr";
 import { Badge, Button, Card, ErrorPanel, Input, LinesSkeleton, Select, cx } from "@/components/ui";
 import { type ApiError, apiDownload, apiSend, fetcher } from "@/lib/api";
-import { fileName } from "@/features/drafting/BidDocuments";
+import { PdfView, fileName } from "@/features/drafting/BidDocuments";
 import type { LibraryDocument } from "@/lib/types";
 import { StepTracker } from "./StepTracker";
 import type { Annexure, AnnexureItem, AnnexureProblem, Director, ExperienceEntry, ItemKind } from "./types";
@@ -159,6 +159,8 @@ export function AnnexureReview({ id }: { id: string }) {
           </ul>
         </Card>
       )}
+
+      {a.bid_document_id && !working && <FilledDocument path={`bid-documents/${encodeURIComponent(a.bid_document_id)}/file?format=pdf`} version={a.updated_at ?? ""} />}
 
       {GROUPS.map(({ kind, title }) => {
         const items = a.items.filter((i) => i.kind === kind);
@@ -458,5 +460,25 @@ function SignatureRow(props: { item: AnnexureItem; signer: string; directors: Di
         </p>
       </div>
     </div>
+  );
+}
+
+/** The filled annexure as the document it will be submitted as (the same PDF "Download PDF" gives). */
+function FilledDocument({ path, version }: { path: string; version: string }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Card className="sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">The filled document</h2>
+        <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open ? "Hide" : "Show"}
+        </Button>
+      </div>
+      {open && (
+        <div className="mt-3">
+          <PdfView path={path} stale={false} version={version} />
+        </div>
+      )}
+    </Card>
   );
 }
