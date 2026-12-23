@@ -115,14 +115,21 @@ function Placeholder({ children }: { children: ReactNode }) {
  * letterhead, the signatory's name and the signature and seal images come from the Library and profile when the PDF
  * is made, so they show here as placeholders. Turnover tables are filled from the profile in the PDF.
  */
-export function DocumentPreview({ body, title }: { body: string; title?: string }) {
+export type PreviewImages = { letterhead?: string | null; signature?: string | null; seal?: string | null };
+
+export function DocumentPreview({ body, title, images = {} }: { body: string; title?: string; images?: PreviewImages }) {
   const blocks = parseDraft(body);
   return (
     <div className="doc-desk">
       <article aria-label={title ? `Document: ${title}` : "Document"} className="doc-sheet">
-        <div className="doc-letterhead" aria-hidden>
-          <span>Your letterhead from the Library prints here</span>
-        </div>
+        {images.letterhead ? (
+          // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed URL
+          <img src={images.letterhead} alt="Company letterhead" className="doc-letterhead-image" />
+        ) : (
+          <div className="doc-letterhead" aria-hidden>
+            <span>Your letterhead from the Library prints here</span>
+          </div>
+        )}
         {blocks.length === 0 && <p className="doc-empty">This document is empty.</p>}
         {blocks.map((b, i) => {
           switch (b.kind) {
@@ -163,9 +170,20 @@ export function DocumentPreview({ body, title }: { body: string; title?: string 
                 <div key={i} className="doc-signature">
                   <p className="font-bold">For the bidder</p>
                   <div className="doc-sign-space">
-                    <span className="doc-seal" aria-hidden>
-                      Seal
-                    </span>
+                    {images.signature ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed URL
+                      <img src={images.signature} alt="Signature of the authorised signatory" className="doc-sign-image" />
+                    ) : (
+                      <span className="doc-sign-empty">Signs by hand</span>
+                    )}
+                    {images.seal ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- a short-lived signed URL
+                      <img src={images.seal} alt="Company seal" className="doc-seal-image" />
+                    ) : (
+                      <span className="doc-seal" aria-hidden>
+                        Seal
+                      </span>
+                    )}
                   </div>
                   <p className="doc-small">(Signature of the authorised signatory with seal)</p>
                   <p>

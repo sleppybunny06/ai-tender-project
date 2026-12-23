@@ -7,7 +7,6 @@ when the library has them) or Word. The bid pack is one ZIP of every draft as PD
 matched from the library, ready to upload to the portal.
 """
 
-import dataclasses
 import hashlib
 import io
 import json
@@ -138,9 +137,21 @@ async def _draft_or_404(session: AsyncSession, company_id: uuid.UUID, doc_id: uu
     return doc
 
 
-async def library_images(session: AsyncSession, store: FileStore, company_id: uuid.UUID, load: bool = True) -> tuple[Images, dict[str, bool]]:
-    """The newest Letterhead, Signature and Company seal images in the library."""
+def director_signature_ids(profile: CompanyProfile | None) -> set[str]:
+    """Library signatures that belong to a director (the rest are the profile signatory's)."""
+    return {str(d["signature_document_id"]) for d in (profile.directors if profile else None) or []
+            if isinstance(d, dict) and d.get("signature_document_id")}
+
+
+async def library_images(
+    session: AsyncSession, store: FileStore, company_id: uuid.UUID, load: bool = True, signer: dict | None = None,
+) -> tuple[Images, dict[str, bool]]:
+    """The newest Letterhead and Company seal images in the library, and the signature of whoever signs: `signer`, a
+    director (their own Library signature, or none), else the profile signatory (the newest Signature image that is
+    not a director's)."""
     images, present = Images(), {}
+    profile = await session.scalar(select(CompanyProfile).where(CompanyProfile.company_id == company_id))
+    theirs = director_signature_ids(profile)
     for attr, doc_type in IMAGE_TYPES.items():
         row = (
             await session.execute(
@@ -150,7 +161,14 @@ async def library_images(session: AsyncSession, store: FileStore, company_id: uu
                 .order_by(LibraryDocument.created_at.desc())
             )
         ).all()
-        chosen = next(((d, s) for d, s in row if d.filename.lower().endswith(IMAGE_EXTENSIONS)), None)
+        candidates = [(d, s) for d, s in row if d.filename.lower().endswith(IMAGE_EXTENSIONS)]
+        if attr == "signature":
+            if signer is not None:
+                wanted = str(signer.get("signature_document_id") or "")
+                candidates = [(d, s) for d, s in candidates if wanted and str(d.id) == wanted]
+            else:
+                candidates = [(d, s) for d, s in candidates if str(d.id) not in theirs]
+        chosen = next(iter(candidates), None)
         present[attr] = chosen is not None
         if chosen and load:
             try:
@@ -487,7 +505,7 @@ async def render_bid_document(session, store, company_id: uuid.UUID, doc: BidDoc
     tender = await session.get(Tender, doc.tender_id) if doc.tender_id else None
     ctx = build_context(profile, tender)
     review = None
-    director_signs = False
+    signer: dict | None = None
     if doc.source == "annexure":
         from app.annexures.fill import review_lines
         from app.annexures.match import build_match_context
@@ -498,10 +516,12 @@ async def render_bid_document(session, store, company_id: uuid.UUID, doc: BidDoc
             chosen = build_match_context(profile, tender, annexure.signatory)
             ctx["signatory.name"], ctx["signatory.designation"] = chosen.get("signatory.name"), chosen.get("signatory.designation")
             review = review_lines(annexure, doc) or None
-            director_signs = (annexure.signatory or {}).get("kind") == "director"
-    images, _ = await library_images(session, store, company_id)
-    if doc.source == "annexure" and director_signs:
-        images = dataclasses.replace(images, signature=None)  # the Library signature is the profile signatory's: they sign by hand
+            if (annexure.signatory or {}).get("kind") == "director":
+                from app.annexures.match import _chosen_director
+
+                # The director's own signature, or none: the profile signatory's must never sign for them.
+                signer = _chosen_director(list(profile.directors or []), annexure.signatory) or {}
+    images, _ = await library_images(session, store, company_id, signer=signer)
     letterhead = BY_KEY[doc.template_key].letterhead if doc.template_key in BY_KEY else True
     blocks = parse(doc.body)
     render = to_pdf if fmt == "pdf" else to_docx

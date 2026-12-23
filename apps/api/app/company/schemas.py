@@ -92,6 +92,8 @@ class Director(BaseModel):
     pan: Annotated[str | None, _id_format(PAN_RE, "PAN")] = None
     address: Address = None
     share_percent: Short = None
+    # Their signature image in the Library (doc type "Signature"), printed when they sign a document.
+    signature_document_id: uuid.UUID | None = None
 
 
 class ExperienceSource(BaseModel):

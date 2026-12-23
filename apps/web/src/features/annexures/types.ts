@@ -101,6 +101,8 @@ export interface Director {
   pan?: string | null;
   address?: string | null;
   share_percent?: string | number | null;
+  /** Their signature image in the Library (doc type "Signature"), printed when they sign. */
+  signature_document_id?: string | null;
 }
 
 export interface ExperienceEntry {

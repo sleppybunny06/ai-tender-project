@@ -10,6 +10,7 @@ import { goTo } from "@/lib/navigate";
 import type { BidDocument, BidDocuments as BidDocumentsData } from "@/lib/types";
 import { BidResponse } from "./BidResponse";
 import { DocumentPreview } from "./DocumentPreview";
+import { useFileUrl, useSignatureImages } from "@/features/company/signatureImages";
 import { FormAnalysis } from "./FormAnalysis";
 
 const SOURCE_LABEL: Record<BidDocument["source"], string> = { template: "Template", tender_form: "Tender form", ai: "Filled by AI", annexure: "Annexure" };
@@ -242,6 +243,12 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"document" | "edit" | "pdf">("document");
+  const { picked } = useSignatureImages();
+  const images = {
+    letterhead: useFileUrl(picked?.letterhead?.stored_file_id),
+    signature: useFileUrl(picked?.signatory?.stored_file_id),
+    seal: useFileUrl(picked?.seal?.stored_file_id),
+  };
   const dirty = title !== doc.title || body !== doc.body;
   const path = `bid-documents/${encodeURIComponent(doc.id)}`;
 
@@ -304,9 +311,13 @@ export function DraftEditor({ doc, onClose, onSaved }: { doc: BidDocument; onClo
       <div className="mt-3">
         {view === "document" && (
           <>
-            <DocumentPreview body={body} title={title} />
+            <DocumentPreview body={body} title={title} images={images} />
             <p className="mt-1.5 text-[12px] text-ink-3">
-              The letterhead, the signatory&rsquo;s name and the signature and seal are added from the Library and profile in the PDF. Highlighted blanks are still to fill: use{" "}
+              The signatory&rsquo;s name and date are added in the PDF. Signatures and the seal are kept on the{" "}
+              <Link href="/company" className="underline underline-offset-2 hover:text-ink">
+                Company page
+              </Link>
+              . Highlighted blanks are still to fill: use{" "}
               <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => setView("edit")}>
                 Edit text
               </button>
