@@ -10,6 +10,7 @@ operation from the environment (AI_MODEL_OVERRIDES, AI_EFFORT_OVERRIDES), and a 
 company (AI_MONTHLY_BUDGET_USD) stops new calls once it is used up.
 """
 
+import json
 import logging
 import time
 import uuid
@@ -255,6 +256,42 @@ def system_blocks(system: str) -> list[dict]:
     return [{"type": "text", "text": f"{system}\n\n{UNTRUSTED_RULE}", "cache_control": {"type": "ephemeral"}}]
 
 
+# Schemas Claude refused for strict decoding ("compiled grammar is too large"): asked for as plain JSON from then on.
+_TOO_COMPLEX: set[str] = set()
+_GRAMMAR_TOO_LARGE = "grammar is too large"
+_JSON_ONLY = """
+
+Answer with one JSON object only, no other text and no code fences, that validates against this JSON schema \
+(every required property present, no extra properties):
+"""
+
+
+def _json_text(text: str) -> str:
+    """The JSON object in an answer (a model asked for plain JSON may still wrap it in a code fence)."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    return text[start:end + 1] if start != -1 and end > start else text
+
+
+async def _ask(options: dict, system: str, content, schema, operation: str, effort: str | None, strict: bool):
+    """One streamed request: with the schema enforced (strict), or with the schema in the instructions."""
+    kwargs = {"output_format": schema} if strict else {}
+    if not strict:
+        system = f"{system}{_JSON_ONLY}{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
+    async with get_client().beta.messages.stream(
+        **options,
+        max_tokens=get_settings().ai_max_output_tokens,
+        system=system_blocks(system),
+        messages=[{"role": "user", "content": content}],
+        output_config=output_config(operation, effort),
+        **kwargs,
+    ) as stream:
+        return await stream.get_final_message()
+
+
 async def structured(system: str, content: list[dict] | str, schema: type[T], effort: str | None = None) -> T:
     """One request whose answer is validated against `schema`. Streamed, so a long answer can't time out."""
     if not ai_enabled():
@@ -264,19 +301,27 @@ async def structured(system: str, content: list[dict] | str, schema: type[T], ef
     operation = current_operation()
     options = request_options(operation)
     started = time.monotonic()
+    strict = schema.__name__ not in _TOO_COMPLEX
     try:
-        async with get_client().beta.messages.stream(
-            **options,
-            max_tokens=get_settings().ai_max_output_tokens,
-            system=system_blocks(system),
-            messages=[{"role": "user", "content": content}],
-            output_config=output_config(operation, effort),
-            output_format=schema,
-        ) as stream:
-            response = await stream.get_final_message()
+        response = await _ask(options, system, content, schema, operation, effort, strict)
     except anthropic.APIStatusError as exc:
-        note_call(Call.from_usage(operation, options["model"], "error", None, started))
-        raise AiError(f"Claude API error {exc.status_code}: {exc.message}") from exc
+        if strict and exc.status_code == 400 and _GRAMMAR_TOO_LARGE in str(exc.message).lower():
+            # The schema is too big for strict decoding: ask for the same JSON without it, and validate it below.
+            log.warning("schema %s too complex for strict output; asking without it", schema.__name__)
+            _TOO_COMPLEX.add(schema.__name__)
+            note_call(Call.from_usage(operation, options["model"], "error", None, started))
+            started = time.monotonic()
+            try:
+                response = await _ask(options, system, content, schema, operation, effort, strict=False)
+            except anthropic.APIStatusError as again:
+                note_call(Call.from_usage(operation, options["model"], "error", None, started))
+                raise AiError(f"Claude API error {again.status_code}: {again.message}") from again
+            except anthropic.APIConnectionError as again:
+                note_call(Call.from_usage(operation, options["model"], "error", None, started))
+                raise AiError("Claude API could not be reached") from again
+        else:
+            note_call(Call.from_usage(operation, options["model"], "error", None, started))
+            raise AiError(f"Claude API error {exc.status_code}: {exc.message}") from exc
     except anthropic.APIConnectionError as exc:
         note_call(Call.from_usage(operation, options["model"], "error", None, started))
         raise AiError("Claude API could not be reached") from exc
@@ -286,7 +331,7 @@ async def structured(system: str, content: list[dict] | str, schema: type[T], ef
         raise AiError("Claude declined this request")
     parsed = getattr(response, "parsed_output", None)
     if parsed is None and response.stop_reason != "max_tokens":
-        text = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
+        text = _json_text("".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text"))
         try:
             parsed = schema.model_validate_json(text) if text else None
         except ValidationError:

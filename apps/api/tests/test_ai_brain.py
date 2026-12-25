@@ -112,6 +112,42 @@ async def test_api_failures_become_ai_errors_and_are_recorded(session, company, 
     assert [c.status for c in scope.calls] == ["error", "refused", "cut_off"]
 
 
+class Bulky(BaseModel):  # stands in for a schema Claude finds too complex for strict decoding
+    answer: str
+
+
+async def test_a_schema_too_complex_for_strict_output_is_asked_for_as_plain_json(session, company, ai_on, monkeypatch):
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    too_big = anthropic.APIStatusError(
+        "The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas.",
+        response=httpx.Response(400, request=request), body=None)
+    fenced = SimpleNamespace(stop_reason="end_turn", parsed_output=None, usage=usage(), model="claude-opus-5-5",
+                             content=[SimpleNamespace(type="text", text='```json\n{"answer": "read"}\n```')])
+    plain = SimpleNamespace(stop_reason="end_turn", parsed_output=None, usage=usage(), model="claude-opus-5-5",
+                            content=[SimpleNamespace(type="text", text='{"answer": "again"}')])
+    fake = FakeStructuredClient(too_big, fenced, plain)
+    monkeypatch.setattr(client, "get_client", lambda: fake)
+    monkeypatch.setattr(client, "_TOO_COMPLEX", set())
+    async with client.ai_operation(session, "tender_reading", company_id=company.id) as scope:
+        assert (await client.structured("Read it.", "doc", Bulky)).answer == "read"
+        assert (await client.structured("Read it.", "doc", Bulky)).answer == "again"  # remembered: no strict attempt
+    strict, retry, later = fake.requests
+    assert strict["output_format"] is Bulky and "output_format" not in retry and "output_format" not in later
+    assert '"answer"' in retry["system"][0]["text"]  # the schema went into the instructions instead
+    assert [c.status for c in scope.calls] == ["error", "ok", "ok"]
+
+
+async def test_other_bad_requests_are_not_retried(session, company, ai_on, monkeypatch):
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    no_credit = anthropic.APIStatusError("Your credit balance is too low to access the Anthropic API.",
+                                         response=httpx.Response(400, request=request), body=None)
+    fake = FakeStructuredClient(no_credit)
+    monkeypatch.setattr(client, "get_client", lambda: fake)
+    with pytest.raises(client.AiError, match="credit balance"):
+        await client.structured("x", "y", Tiny)
+    assert len(fake.requests) == 1
+
+
 async def test_monthly_budget_stops_new_calls(session, company, ai_on, monkeypatch):
     session.add(AiUsage(company_id=company.id, operation="assess", model="claude-opus-5-5", status="ok", cost_usd=Decimal("5")))
     await session.flush()
