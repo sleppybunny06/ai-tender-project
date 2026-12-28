@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from app.ai.client import AiError, structured
 from app.ai.company_knowledge import resolve
 from app.ai.evidence import fence
-from app.drafting.fill import BLANK, LABELS, fill_form_text
+from app.drafting.fill import BLANK, LABELS, fill_form_text, model_context
 from app.reading.numbers import parse_inr
 
 SYSTEM = """You prepare bid documents for an Indian company bidding in government tenders. You are given one form \
@@ -163,8 +163,10 @@ def check_fill(original: str, draft: str, ctx: dict[str, str | None]) -> list[st
 
 
 async def fill_form_with_ai(form_title: str, form_text: str, ctx: dict[str, str | None]) -> AiFilledForm:
-    known = {k: v for k, v in ctx.items() if v not in (None, "")}
-    prefilled, _ = fill_form_text(form_text, ctx)  # deterministic first: known labels from the records
+    known = model_context(ctx)  # allowlisted; the PAN and account number only as tokens
+    # Deterministic first: known labels from the records, filled with tokens where a protected value goes (the
+    # real values are put back locally in the answer).
+    prefilled, _ = fill_form_text(form_text, {**ctx, **{k: v for k, v in known.items() if v.startswith("[[")}})
     content = [
         {"type": "text", "text": f"<form title={json.dumps(form_title)}>\n{fence(prefilled)}\n</form>"},
         {"type": "text", "text": f"<details>\n{json.dumps(known, ensure_ascii=False, indent=1)}\n</details>\n\nFill in this form."},
@@ -182,7 +184,7 @@ async def fill_form_with_ai(form_title: str, form_text: str, ctx: dict[str, str 
 def form_facts(ctx: dict[str, str | None], knowledge: dict) -> list[dict]:
     """The facts a form may be answered from, each with a ref: the drafting context (profile and tender values,
     deterministic) and the company's turnover, documents and their extracted facts."""
-    facts = [{"ref": f"ctx.{k}", "label": LABELS.get(k, k), "value": v} for k, v in ctx.items() if v not in (None, "")]
+    facts = [{"ref": f"ctx.{k}", "label": LABELS.get(k, k), "value": v} for k, v in model_context(ctx).items()]
     facts += [{"ref": t["ref"], "label": f"Turnover {t['financial_year']}", "value": t["amount_inr"], "status": t["status"]}
               for t in knowledge.get("turnover", [])]
     facts += [{"ref": d["ref"], "label": f"{d['type']}: {d['title']}", "status": d["status"], "valid_until": d.get("valid_until"),

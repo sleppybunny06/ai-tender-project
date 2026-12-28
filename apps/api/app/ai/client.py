@@ -28,6 +28,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import privacy
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -172,6 +173,7 @@ class UsageScope:
     user_id: uuid.UUID | None = None
     calls: list[Call] = field(default_factory=list)
     over_budget: str | None = None  # set when the budget is used up but the caller wants AiError per call instead
+    redactor: "privacy.Redactor | None" = None  # the company's PAN, GSTIN and account numbers, kept out of requests
 
 
 _SCOPE: ContextVar[UsageScope | None] = ContextVar("ai_usage_scope", default=None)
@@ -229,6 +231,7 @@ async def ai_operation(
     When it is used up: AiError here, or with raise_on_budget=False, AiError from each Claude call inside (for code
     that already falls back to its rules on AiError). Usage rows are added to `session` on exit; the caller commits."""
     scope = UsageScope(operation, company_id, tender_id, user_id)
+    scope.redactor = await privacy.load_redactor(session, company_id)
     try:
         await check_budget(session, company_id)
     except AiError as exc:
@@ -249,6 +252,33 @@ def note_reuse(model: str | None = None) -> None:
 
 
 # --- calls --------------------------------------------------------------------------------------
+
+
+def current_redactor() -> "privacy.Redactor":
+    """The current company's redactor; outside any scope, one that still removes PAN- and account-shaped text."""
+    scope = _SCOPE.get()
+    return scope.redactor if scope and scope.redactor is not None else privacy.Redactor()
+
+
+def safe_request(operation: str, system: str, content) -> tuple[str, list[dict] | str]:
+    """The request as it may leave the server (app/ai/privacy.py). AiError when it can't be made safe."""
+    if operation in privacy.RAW_OPERATIONS:
+        return system, content
+    redactor = current_redactor()
+    try:
+        return privacy.sanitize_text(redactor, system), privacy.sanitize_content(redactor, content)
+    except privacy.PrivacyError as exc:
+        raise AiError(str(exc)) from None
+
+
+def safe_answer(operation: str, parsed: T, schema: type[T]) -> T:
+    """The answer with company tokens resolved to the real values (locally, after the call)."""
+    if operation in privacy.RAW_OPERATIONS:
+        return parsed
+    from app.drafting.fill import BLANK
+
+    resolved = privacy.resolve_value(current_redactor(), parsed.model_dump(mode="python"), BLANK)
+    return schema.model_validate(resolved)
 
 
 def system_blocks(system: str) -> list[dict]:
@@ -299,6 +329,7 @@ async def structured(system: str, content: list[dict] | str, schema: type[T], ef
     if (scope := _SCOPE.get()) is not None and scope.over_budget:
         raise AiError(scope.over_budget)
     operation = current_operation()
+    system, content = safe_request(operation, system, content)  # before anything is sent, or retried
     options = request_options(operation)
     started = time.monotonic()
     strict = schema.__name__ not in _TOO_COMPLEX
@@ -340,4 +371,4 @@ async def structured(system: str, content: list[dict] | str, schema: type[T], ef
         note_call(Call.from_usage(operation, model, "cut_off", response.usage, started))
         raise AiError("Claude's answer was cut off")
     note_call(Call.from_usage(operation, model, "ok", response.usage, started))
-    return parsed
+    return safe_answer(operation, parsed, schema)

@@ -23,6 +23,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.assist import assess_tender
+from app.ai import privacy
 from app.ai.client import (
     AI_OFF, UNTRUSTED_RULE, AiError, Call, ai_enabled, check_budget, get_client, note_call, output_config,
     request_options, usage_row,
@@ -514,8 +515,9 @@ async def chat_events(session: AsyncSession, store: FileStore, user: User, body:
     system = await _system(session, user, body.tender_id)
     messages: list[dict] = [{"role": m.role, "content": m.content} for m in body.messages]
     calls: list[Call] = []
+    redactor = await privacy.load_redactor(session, user.company_id)
     try:
-        async for event in _loop(tools, system, messages, calls):
+        async for event in _loop(tools, system, messages, calls, redactor):
             yield event
     finally:
         if calls:  # usage of this answer, stored even when the stream ended early
@@ -523,17 +525,25 @@ async def chat_events(session: AsyncSession, store: FileStore, user: User, body:
             await session.commit()
 
 
-async def _loop(tools: Tools, system: list[dict], messages: list[dict], calls: list[Call]) -> AsyncIterator[dict]:
+async def _loop(tools: Tools, system: list[dict], messages: list[dict], calls: list[Call],
+                redactor: privacy.Redactor | None = None) -> AsyncIterator[dict]:
     options = request_options("chat")
+    redactor = redactor or privacy.Redactor()
     try:
         for _ in range(MAX_STEPS):
             started = time.monotonic()
+            try:  # tool results can carry a company document's text: nothing protected leaves (app/ai/privacy.py)
+                safe_system = privacy.sanitize_content(redactor, system)
+                safe_messages = privacy.sanitize_messages(redactor, messages)
+            except privacy.PrivacyError as exc:
+                yield {"type": "error", "message": str(exc)}
+                return
             async with get_client().beta.messages.stream(
                 **options,
                 max_tokens=16000,
-                system=system,
+                system=safe_system,
                 tools=TOOLS,
-                messages=messages,
+                messages=safe_messages,
                 output_config=output_config("chat"),
             ) as stream:
                 async for event in stream:

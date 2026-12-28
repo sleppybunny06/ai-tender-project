@@ -347,7 +347,17 @@ the app works as before and the AI buttons are hidden.
 - **Document search (RAG).** See the next section. Without it the assistant searches one tender's
   documents by exact words only.
 
-Bank account numbers and PAN are never sent. Tender text and the profile are sent to Anthropic's API.
+Tender text and the profile are sent to Anthropic's API, except the company's **PAN, GSTIN (it contains the PAN)
+and bank account numbers**. Every request passes one check before it leaves the server (`app/ai/privacy.py`):
+those numbers, from the profile, its directors and what its documents state, are replaced by tokens wherever they
+appear (in any spacing: `AAAPL 1234 C`, `5040-6627-371`), including inside tender pages, extracted facts, partly
+filled drafts and the assistant's tool results; other PAN- or GSTIN-shaped values and account numbers written after
+"A/c No." are redacted too. If anything protected is still there, or the request holds content that can't be
+checked (an image or a PDF), nothing is sent and the feature falls back as it does when AI is off. Claude may write a
+token where a value belongs; the backend puts the real value back locally, so bid documents still print it. In the
+assistant's chat replies a token is shown as it is. The one exception is reading the company's own documents (a PAN
+card, a cancelled cheque, a director list: operations `library_reading` and `library_lists`), whose job is to read
+these numbers; those documents are sent as they are.
 
 | Name | Default | What it does |
 | --- | --- | --- |
@@ -399,8 +409,8 @@ annexure recomputes whether a step is stuck.
 
 Directors and past works live on the Company page. Reading a Company profile, Director details,
 Incorporation certificate, Work order or Experience certificate in Company documents offers the ones it
-finds there to add. Values (PAN, bank details and the like) are never sent to Claude: it sees the form's
-text, the item labels and the past works it is choosing between.
+finds there to add. Claude sees the form's text, the item labels and the past works it is choosing between; the
+company's PAN, GSTIN and bank account numbers are removed from every request (see "AI features").
 
 Migration `0008` adds the annexure tables and the profile's directors and past works.
 

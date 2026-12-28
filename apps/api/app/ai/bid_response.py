@@ -23,7 +23,7 @@ from app.ai.company_knowledge import company_knowledge, resolve
 from app.ai.context import tender_brief
 from app.ai.evidence import fence
 from app.drafting.ai_draft import invented_figures
-from app.drafting.fill import BLANK, LABELS
+from app.drafting.fill import BLANK, LABELS, model_context
 from app.models import BidDocument, Tender
 
 SectionKind = Literal[
@@ -148,8 +148,8 @@ async def draft_bid_response(session: AsyncSession, tender: Tender, request: Bid
     brief = await tender_brief(session, tender)
     analysis = ((tender.ai or {}).get("reading") or {}).get("analysis") or {}
     tender_data = {**brief, "findings": analysis.get("findings", []), "criteria": analysis.get("criteria", [])}
-    facts = [{"ref": f"ctx.{k}", "label": LABELS.get(k, k), "value": v} for k, v in ctx.items()
-             if v not in (None, "") and not k.startswith("company.bank") and k != "company.pan"]
+    facts = [{"ref": f"ctx.{k}", "label": LABELS.get(k, k), "value": v} for k, v in model_context(ctx).items()
+             if not k.startswith("company.bank") and k != "company.pan"]
     wanted = ", ".join(f"{k} ({SECTION_TITLES[k]})" for k in request.sections)
     content = [
         {"type": "text", "text": f"<tender>\n{fence(json.dumps(tender_data, ensure_ascii=False, default=str))}\n</tender>"},
