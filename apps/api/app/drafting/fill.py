@@ -110,6 +110,34 @@ def build_context(profile: CompanyProfile | None, tender: Tender | None) -> dict
     return ctx
 
 
+# What a drafting request may show Claude of the context above (the private context stays here, for filling
+# documents locally). The PAN, GSTIN (it contains the PAN) and bank account number are never shown: only a token
+# Claude can write where the value belongs, which app/ai/client.py resolves locally in the answer. The request
+# boundary (app/ai/privacy.py) also removes these numbers from everything else sent.
+AI_CONTEXT_FIELDS = frozenset({
+    "company.legal_name", "company.address", "company.name_and_address", "company.cin", "company.udyam",
+    "company.year", "company.phone", "company.email", "company.bank_account_name", "company.bank_ifsc",
+    "company.bank_name_branch", "signatory.name", "signatory.designation", "today", "place",
+    "tender.title", "tender.reference_no", "tender.id", "tender.authority", "tender.organisation", "tender.emd",
+    "tender.value", "tender.fee", "tender.bid_validity_days", "tender.closing", "tender.location",
+})
+AI_TOKEN_FIELDS = {"company.pan": "[[COMPANY_PAN]]", "company.gstin": "[[COMPANY_GSTIN]]",
+                   "company.bank_account_number": "[[COMPANY_BANK_ACCOUNT]]"}
+
+
+def model_context(ctx: dict[str, str | None]) -> dict[str, str]:
+    """The allowlisted, non-empty context values for a Claude request; protected values as tokens."""
+    out: dict[str, str] = {}
+    for key, value in ctx.items():
+        if value in (None, "") or not isinstance(value, str | int | float):
+            continue
+        if key in AI_TOKEN_FIELDS:
+            out[key] = AI_TOKEN_FIELDS[key]
+        elif key in AI_CONTEXT_FIELDS or key.startswith("extra."):
+            out[key] = str(value)
+    return out
+
+
 def fill_template(body: str, ctx: dict[str, str | None]) -> tuple[str, list[str]]:
     """The body with its fields filled; blanks for missing values, which are listed (as human labels)."""
     missing: list[str] = []

@@ -30,7 +30,7 @@ attributed and costed.
 | **Centralized client** | `ai/client.py` | — | model/effort per operation, fallbacks only for models that accept them, streaming structured output, error mapping, usage + cost, budget, logging |
 | **Tender Intelligence** | `ai/reading.py` (+ `reading/pipeline.py`) | reads all documents: values, structured eligibility (category, threshold, years, count, hard), required docs, annexures, MSE/startup exemptions, overview/schedule/technical/financial/submission findings, corrigendum changes, conflicts, missing info, risks | page selection for long tenders, escaping, quote verification + page relocation, dropping citations to non-existent documents, content-hash reuse |
 | **Evidence engine** | `ai/evidence.py` | — | `Evidence` shape, `locate`/`check` (verified · unverified · no_source), `attr`/`fence` against tag injection |
-| **Company Knowledge** | `ai/company_knowledge.py` | — | evidence pack with `ref`s: profile values *confirmed* (by a person) vs *extracted* (from a document, with page/quote), turnover by FY, documents with validity on the tender closing date, extracted facts, conflicts, missing standard docs; PAN/bank never sent as values; org-scoped |
+| **Company Knowledge** | `ai/company_knowledge.py` | — | evidence pack with `ref`s: profile values *confirmed* (by a person) vs *extracted* (from a document, with page/quote), turnover by FY, documents with validity on the tender closing date, extracted facts, conflicts, missing standard docs; PAN/bank never sent as values; org-scoped. Separately, every request is sanitised at the client (below) |
 | **Eligibility Intelligence** | `ai/assist.py` + `ai/eligibility_checks.py` | interprets each criterion vs evidence → COMPLIANT / NON_COMPLIANT / PARTIALLY_COMPLIANT / NEEDS_VERIFICATION / MISSING_INFORMATION; BID / NO_BID / REVIEW; explanations, actions, questions | criteria structuring, turnover arithmetic, FY coverage/staleness, registration presence & validity, exemption support, deadline; **guardrails** bounding Claude's answer; reuse by input hash |
 | **Compliance** | `chat.py::get_compliance` | — | live criteria + backend checks + saved assessment + checklist, no AI call |
 | **Annexure Intelligence** | `drafting/ai_draft.py` | fills forms preserving wording; field-by-field analysis (question, kind, refs, suggested response, missing, critical) | deterministic label filling first; rejects drafts that lose >25% wording or contain figures not in form/records; per-field: deterministic values for known facts, never answers declarations/choices/signatures, drops answers with unresolved refs or untraceable figures |
@@ -78,8 +78,12 @@ Every change is recorded in `overrides`; when the recommendation is lowered the 
 - File names are attribute-escaped; document text can't close our tags (`fence`).
 - Every query is scoped to the caller's `company_id`; chat tools are bound to the user's company; library and
   tender lookups re-check ownership; Vectorize hits re-checked (unchanged).
-- PAN and bank details are never sent to assessment, chat or bid-response prompts (forms still receive them,
-  because forms ask for them).
+- Privacy boundary (`ai/privacy.py`, applied in `client.structured` and the chat loop): the company's PAN, GSTIN and
+  bank account numbers (profile, directors, document facts) are replaced by tokens in every request, in any spacing;
+  other PAN/GSTIN shapes and labelled account numbers are redacted; a request that still holds one, or holds
+  uncheckable content (image, PDF), is not sent (AiError). Answers have company tokens resolved locally. Drafting
+  builds its model-facing context from an allowlist (`drafting/fill.py: model_context`). Exempt: `library_reading`
+  and `library_lists`, which read these numbers off the company's own documents.
 - The assistant has read-only tools; it is told it cannot change, upload, submit or send anything.
 
 ## Cost and performance
